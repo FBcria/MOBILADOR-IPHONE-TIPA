@@ -2,8 +2,9 @@
 #import "FFCore.h"
 #import "FFOverlay.h"
 #import "FFLog.h"
+#import <AVKit/AVKit.h>
 
-@interface FFRootViewController () <UIGestureRecognizerDelegate>
+@interface FFRootViewController ()
 @end
 
 @implementation FFRootViewController {
@@ -23,7 +24,8 @@
     FFLog(@"viewDidLoad");
     _newType = FFMarkerTypeTap;
     _markerViews = [NSMutableDictionary dictionary];
-    self.view.backgroundColor = [UIColor blackColor];
+    self.view.backgroundColor = UIColor.blackColor;
+    [FFOrientation setLandscape:NO];
     [self build];
     _ticker = [NSTimer scheduledTimerWithTimeInterval:0.8 repeats:YES block:^(NSTimer *t) {
         [self refresh];
@@ -51,8 +53,11 @@
     [self refresh];
 }
 
-- (BOOL)prefersStatusBarHidden { return NO; }
-- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskPortrait; }
+- (BOOL)prefersStatusBarHidden { return YES; }
+
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    return [FFOrientation mask];
+}
 
 - (void)build {
     UILabel *title = [UILabel new];
@@ -93,11 +98,12 @@
     _hudSwitch = [UISwitch new];
     _hudSwitch.onTintColor = [UIColor colorWithRed:0 green:0.9 blue:0.63 alpha:1];
     _hudSwitch.translatesAutoresizingMaskIntoConstraints = NO;
-    [_hudSwitch addTarget:self action:@selector(hudChanged) forControlEvents:UIControlEventValueChanged];
+    [_hudSwitch addTarget:self action:@selector(hudChanged)
+         forControlEvents:UIControlEventValueChanged];
     [card addSubview:_hudSwitch];
 
     UILabel *desc = [UILabel new];
-    desc.text = @"Ativa o HUD flutuante por cima do sistema, com render em tempo real e injeção de toque.";
+    desc.text = @"Ativa o HUD flutuante por cima do sistema. Ao ligar, o app gira para paisagem.";
     desc.font = [UIFont systemFontOfSize:17 weight:UIFontWeightRegular];
     desc.textColor = [UIColor colorWithWhite:1 alpha:0.55];
     desc.numberOfLines = 0;
@@ -128,6 +134,7 @@
     _toolbar = [UIView new];
     _toolbar.backgroundColor = [UIColor colorWithWhite:0.09 alpha:0.97];
     _toolbar.layer.cornerRadius = 18;
+    _toolbar.hidden = YES;
     _toolbar.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:_toolbar];
 
@@ -142,7 +149,7 @@
     for (NSUInteger i = 0; i < names.count; i++) {
         UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
         [b setTitle:names[i] forState:UIControlStateNormal];
-        b.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightBold];
+        b.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightBold];
         b.layer.cornerRadius = 10;
         b.tag = i;
         [b addTarget:self action:@selector(typePicked:) forControlEvents:UIControlEventTouchUpInside];
@@ -152,7 +159,7 @@
 
     UIButton *done = [UIButton buttonWithType:UIButtonTypeSystem];
     [done setTitle:@"PRONTO" forState:UIControlStateNormal];
-    done.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightHeavy];
+    done.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightHeavy];
     [done setTitleColor:UIColor.blackColor forState:UIControlStateNormal];
     done.backgroundColor = [UIColor colorWithRed:0 green:0.9 blue:0.63 alpha:1];
     done.layer.cornerRadius = 12;
@@ -217,13 +224,15 @@
 - (void)paintTypes {
     NSArray *names = @[@"TOQUE", @"SEGURAR", @"ANALÓGICO", @"FPS", @"MIRAR"];
     UIStackView *types = nil;
-    for (UIView *v in _toolbar.subviews) if ([v isKindOfClass:[UIStackView class]]) types = (UIStackView *)v;
+    for (UIView *v in _toolbar.subviews)
+        if ([v isKindOfClass:[UIStackView class]]) types = (UIStackView *)v;
     for (UIButton *b in types.arrangedSubviews) {
         BOOL on = ((NSInteger)b.tag == (NSInteger)_newType);
         b.backgroundColor = on ? [UIColor colorWithRed:0 green:0.9 blue:0.63 alpha:0.9]
                                : [UIColor colorWithWhite:1 alpha:0.10];
-        [b setTitleColor:(on ? UIColor.blackColor : UIColor.whiteColor) forState:UIControlStateNormal];
-        b.titleLabel.text = names[b.tag];
+        [b setTitleColor:(on ? UIColor.blackColor : UIColor.whiteColor)
+                forState:UIControlStateNormal];
+        [b setTitle:names[b.tag] forState:UIControlStateNormal];
     }
 }
 
@@ -234,18 +243,50 @@
 
 - (void)refresh {
     BOOL active = [FFOverlay shared].active;
-    [_hudSwitch setOn:active animated:YES];
+    if (!_hudSwitch.isTracking) [_hudSwitch setOn:active animated:YES];
     _stateLabel.text = active ? @"● ONLINE" : @"● OFFLINE";
     _stateLabel.textColor = active ? [UIColor colorWithRed:0 green:0.9 blue:0.63 alpha:1]
                                    : [UIColor colorWithWhite:1 alpha:0.6];
 }
 
 - (void)hudChanged {
-    if (_hudSwitch.isOn) {
-        [[FFOverlay shared] start];
+    BOOL on = _hudSwitch.isOn;
+    FFLog(@"hud switch -> %d", on);
+
+    [FFOrientation setLandscape:on];
+    [self setNeedsUpdateOfSupportedInterfaceOrientations];
+
+    if (@available(iOS 16.0, *)) {
+        UIWindowScene *ws = self.view.window.windowScene;
+        if (ws) {
+            UIWindowSceneGeometryPreferencesIOS *prefs =
+                [[UIWindowSceneGeometryPreferencesIOS alloc]
+                 initWithInterfaceOrientations:[FFOrientation mask]];
+            [ws requestGeometryUpdateWithPreferences:prefs
+                                       errorHandler:^(NSError *e) {
+                FFLog(@"geometry: %@", e);
+            }];
+        }
+    }
+
+    if (on) {
+        if (![AVPictureInPictureController isPictureInPictureSupported]) {
+            FFLog(@"PiP nao suportado neste aparelho");
+        }
+        @try { [[FFOverlay shared] prepareInView:self.view]; }
+        @catch (NSException *e) { FFLog(@"EXC prepare: %@", e.reason); }
+
+        __weak typeof(self) w = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            FFLog(@"chamando start do PiP");
+            [[FFOverlay shared] start];
+            [w refresh];
+        });
     } else {
         [[FFOverlay shared] stop];
     }
+
     [self refresh];
 }
 
