@@ -166,8 +166,7 @@
 
     _panel = [[FFPanel alloc] initWithFrame:CGRectZero];
     _panel.translatesAutoresizingMaskIntoConstraints = NO;
-    __weak typeof(self) w = self;
-    _panel.onClose = ^{ w->_panel.hidden = YES; };
+    _panel.onClose = ^{ self->_panel.hidden = YES; };
     [self.view addSubview:_panel];
 
     _screen = [UIView new];
@@ -234,7 +233,6 @@
                forState:UIControlStateNormal];
     [_hud setTitle:(active ? @"DESATIVAR HUD" : @"ATIVAR HUD") forState:UIControlStateNormal];
 
-    _panel.clock.text = [_panel.clock.text isEqualToString:@""] ? @"" : _panel.clock.text;
     NSDateFormatter *f = [NSDateFormatter new];
     f.dateFormat = @"HH:mm:ss";
     _panel.clock.text = [f stringFromDate:[NSDate date]];
@@ -444,24 +442,22 @@
 }
 
 - (void)captureFpsKey {
-    __weak typeof(self) w = self;
     [self capture:^(NSInteger k) {
         [FFProfile shared].fpsKey = k;
         [[FFProfile shared] save];
-        [w showTab:w->_tab];
+        [self showTab:self->_tab];
     }];
 }
 
 - (void)captureKey:(UITapGestureRecognizer *)g {
     NSString *uid = g.view.accessibilityIdentifier;
     if (!uid.length) return;
-    __weak typeof(self) w = self;
     [self capture:^(NSInteger k) {
         for (FFMarker *m in [FFProfile shared].markers) {
             if ([m.uid isEqualToString:uid]) { m.key = k; break; }
         }
         [[FFProfile shared] save];
-        [w showTab:w->_tab];
+        [self showTab:self->_tab];
     }];
 }
 
