@@ -94,8 +94,26 @@ jobs:
       - name: ldid
         run: |
           set -euxo pipefail
-          curl -fL -o /tmp/ldid https://github.com/ProcursusTeam/ldid/releases/latest/download/ldid_linux_x86_64
-          install -m 755 /tmp/ldid /usr/local/bin/ldid
+
+          if DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ldid >/dev/null 2>&1 \
+             && command -v ldid >/dev/null 2>&1; then
+            echo "ldid instalado via apt: $(command -v ldid)"
+            ldid -v 2>&1 | head -n 2 || true
+            exit 0
+          fi
+
+          echo "apt sem ldid, tentando releases"
+          for name in ldid_linux_amd64 ldid_linux_x86_64; do
+            if curl -fsSL -o /tmp/ldid \
+               "https://github.com/ProcursusTeam/ldid/releases/latest/download/$name"; then
+              echo "baixado: $name"
+              install -m 755 /tmp/ldid /usr/local/bin/ldid
+              break
+            fi
+          done
+
+          command -v ldid
+          ldid -v 2>&1 | head -n 2 || true
 
       - name: Build
         run: make DEBUG=0 2>&1 | tail -n 60
@@ -118,7 +136,6 @@ jobs:
             fi
           fi
 
-          # extensao pode vir em maiuscula (PNG) ou minuscula (png)
           ICON=$(ls -1 ../../Resources/icon-1024.* 2>/dev/null | head -n 1 || true)
           echo "icone: $ICON"
           test -n "$ICON"
@@ -144,6 +161,7 @@ jobs:
           assert p["CFBundleIdentifier"] == "com.venice.ffexternal"
           assert p["CFBundleSupportedPlatforms"] == ["iPhoneOS"]
           assert "Icon-60@3x.png" in p["CFBundleIconFiles"]
+          assert "UIInterfaceOrientationPortrait" in p["UISupportedInterfaceOrientations"]
           print("plist ok:", p["CFBundleIdentifier"])
           EOF
 
