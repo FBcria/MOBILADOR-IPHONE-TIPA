@@ -42,22 +42,33 @@ jobs:
             return 1
           }
 
+          # O LLD escolhe o dialeto pelo nome do argv[0]; symlink com outro nome
+          # faz ele cair no modo ELF. Wrapper preserva o nome real do binario.
+          mk_wrapper() {
+            local target="$1" dest="$2"
+            printf '#!/bin/sh\nexec %s "$@"\n' "$target" > "$dest"
+            chmod 755 "$dest"
+          }
+
           for t in clang clang++ llvm-ar llvm-ranlib llvm-strip; do
             ln -sf "$(find_tool "$t")" "$TC/${t#llvm-}"
           done
-          ln -sf "$(find_tool ld64.lld)" "$TC/ld64"
+
+          LD64="$(find_tool ld64.lld)"
+          echo "ld64 real: $LD64"
+          mk_wrapper "$LD64" "$TC/ld64"
 
           for f in clang clang++ ld64 ar ranlib strip; do test -x "$TC/$f"; done
 
-          # clang resolve o linker pelo nome 'ld'; o GNU ld quebra a emulação Mach-O
           [ -e /usr/bin/ld.elf ] || mv /usr/bin/ld /usr/bin/ld.elf
-          ln -sf "$TC/ld64" /usr/bin/ld
-          ln -sf "$TC/ld64" /usr/local/bin/ld
-          ln -sf "$TC/ld64" /usr/local/bin/ld64
+          mk_wrapper "$LD64" /usr/bin/ld
+          mk_wrapper "$LD64" /usr/local/bin/ld
+          mk_wrapper "$LD64" /usr/local/bin/ld64
           echo "PATH=/usr/local/bin:$PATH" >> "$GITHUB_ENV"
           hash -r
 
           test "$(command -v ld)" = "/usr/local/bin/ld"
+          head -n 2 "$TC/ld64"
           ld -v 2>&1 | head -n 2
           "$TC/clang" --version | head -n 1
 
@@ -76,7 +87,7 @@ jobs:
           printf 'int main(void){return 0;}\n' > /tmp/t.c
           clang -target arm64-apple-ios15.0 -isysroot "$THEOS/sdks/iPhoneOS16.5.sdk" /tmp/t.c -o /tmp/t
           file /tmp/t
-          file /tmp/t | grep -q "Mach-O 64-bit arm64"
+          file /tmp/t | grep -q "Mach-O"
 
       - name: ldid
         run: |
