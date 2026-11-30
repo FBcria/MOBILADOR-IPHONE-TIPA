@@ -42,8 +42,7 @@ jobs:
             return 1
           }
 
-          # O LLD escolhe o dialeto pelo nome do argv[0]; symlink com outro nome
-          # faz ele cair no modo ELF. Wrapper preserva o nome real do binario.
+          # O LLD escolhe o dialeto pelo argv[0]; symlink com outro nome cai em ELF.
           mk_wrapper() {
             local target="$1" dest="$2"
             printf '#!/bin/sh\nexec %s "$@"\n' "$target" > "$dest"
@@ -68,9 +67,12 @@ jobs:
           hash -r
 
           test "$(command -v ld)" = "/usr/local/bin/ld"
-          head -n 2 "$TC/ld64"
-          ld -v 2>&1 | head -n 2
+          cat "$TC/ld64"
           "$TC/clang" --version | head -n 1
+
+          echo "--- linker ---"
+          ld --version 2>&1 | head -n 3 || true
+          ld --version 2>&1 | grep -qi "LLD"
 
       - name: SDK
         run: |
