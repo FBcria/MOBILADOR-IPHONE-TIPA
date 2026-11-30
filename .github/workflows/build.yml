@@ -15,7 +15,7 @@ jobs:
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
             bash git curl xz-utils make ca-certificates file \
-            libtinfo5 libncurses5 libxml2 libplist-utils rsync perl python3
+            clang lld llvm libxml2 libplist-utils rsync perl python3
 
       - uses: actions/checkout@v4
 
@@ -28,15 +28,15 @@ jobs:
       - name: Toolchain
         run: |
           set -euxo pipefail
-          curl -fL -o /tmp/tc.tar.lzma \
-            https://github.com/sbingner/llvm-project/releases/latest/download/linux-ios-arm64e-clang-toolchain.tar.lzma
-          mkdir -p /tmp/tc
-          tar --lzma -xf /tmp/tc.tar.lzma -C /tmp/tc
-          test -d /tmp/tc/ios-arm64e-clang-toolchain
-          mkdir -p "$THEOS/toolchain/linux/iphone"
-          cp -R /tmp/tc/ios-arm64e-clang-toolchain/. "$THEOS/toolchain/linux/iphone/"
-          chmod +x "$THEOS/toolchain/linux/iphone/bin/"*
-          "$THEOS/toolchain/linux/iphone/bin/clang" --version 2>&1 | head -n 3
+          TC=/root/theos/toolchain/linux/iphone/bin
+          mkdir -p "$TC"
+          for t in clang clang++ llvm-ar llvm-ranlib llvm-strip; do
+            ln -sf "$(command -v $t)" "$TC/${t#llvm-}"
+          done
+          ln -sf "$(command -v ld64.lld)" "$TC/ld64"
+          ls -l "$TC"
+          "$TC/clang" --version | head -n 1
+          "$TC/ld64" --version | head -n 1
 
       - name: SDK
         run: |
