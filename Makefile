@@ -8,6 +8,7 @@ FFExternal_FRAMEWORKS = UIKit AVKit AVFoundation GameController CoreText QuartzC
 FFExternal_PRIVATE_FRAMEWORKS = SpringBoardServices
 FFExternal_CODESIGN_FLAGS = -Sentitlements.plist
 FFExternal_CFLAGS = -fobjc-arc -fno-modules -Wno-everything
+FFExternal_LDFLAGS = -Wl,-platform_version,ios,15.0,16.5
 
 include $(THEOS)/makefiles/common.mk
 include $(THEOS)/makefiles/application.mk
