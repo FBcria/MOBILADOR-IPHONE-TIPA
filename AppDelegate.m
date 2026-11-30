@@ -2,15 +2,15 @@
 #import "FFUI.h"
 
 @implementation AppDelegate
-- (BOOL)application:(UIApplication *)a didFinishLaunchingWithOptions:(NSDictionary *)o { return YES; }
+
+- (BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)opts {
+    self.window = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+    self.window.rootViewController = [FFRootViewController new];
+    [self.window makeKeyAndVisible];
+    return YES;
+}
 
 - (BOOL)application:(UIApplication *)app supportedInterfaceOrientationsForWindow:(UIWindow *)w {
     return UIInterfaceOrientationMaskLandscape;
-}
-
-- (UISceneConfiguration *)application:(UIApplication *)app
-    configurationForConnectingSceneSession:(UISceneSession *)session
-    options:(UISceneConnectionOptions *)options {
-    return [[UISceneConfiguration alloc] initWithName:@"Default" sessionRole:session.role];
 }
 @end
