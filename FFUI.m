@@ -212,14 +212,30 @@
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
-    [[FFOverlay shared] prepareInView:self.view];
+    FFLog(@"viewDidAppear");
+    @try {
+        [[FFOverlay shared] prepareInView:self.view];
+        FFLog(@"overlay preparado, pip=%@", [FFOverlay shared].active ? @"sim" : @"nao");
+    } @catch (NSException *e) {
+        FFLog(@"EXC overlay: %@ | %@", e.name, e.reason);
+    }
     __weak typeof(self) w = self;
     [FFOverlay shared].onStart = ^{
+        FFLog(@"pip iniciou");
         [[FFMappingEngine shared] start];
         [FFSystemPointer hide:YES];
         [FFLauncher launch];
         [w refresh];
     };
+    [FFOverlay shared].onStop = ^{
+        FFLog(@"pip parou");
+        [[FFMappingEngine shared] stop];
+        [FFSystemPointer hide:NO];
+        [w refresh];
+    };
+    [self refresh];
+    FFLog(@"viewDidAppear fim");
+}
     [FFOverlay shared].onStop = ^{
         [[FFMappingEngine shared] stop];
         [FFSystemPointer hide:NO];
