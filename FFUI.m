@@ -1,3 +1,4 @@
+#import "FFLog.h"
 #import "FFUI.h"
 #import "FFCore.h"
 #import "FFOverlay.h"
