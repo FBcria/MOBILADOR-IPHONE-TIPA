@@ -2,9 +2,6 @@
 #import "FFCore.h"
 #import "FFOverlay.h"
 
-@implementation FFUIButton
-@end
-
 @implementation FFPanel {
     UIView *_header;
     UIStackView *_tabs;
@@ -159,7 +156,7 @@
     _status.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:_status];
 
-    _hud = [FFUIButton buttonWithType:UIButtonTypeSystem];
+    _hud = [UIButton buttonWithType:UIButtonTypeSystem];
     [_hud setTitle:@"ATIVAR HUD" forState:UIControlStateNormal];
     _hud.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightBold];
     _hud.layer.cornerRadius = 14;
@@ -237,6 +234,7 @@
                forState:UIControlStateNormal];
     [_hud setTitle:(active ? @"DESATIVAR HUD" : @"ATIVAR HUD") forState:UIControlStateNormal];
 
+    _panel.clock.text = [_panel.clock.text isEqualToString:@""] ? @"" : _panel.clock.text;
     NSDateFormatter *f = [NSDateFormatter new];
     f.dateFormat = @"HH:mm:ss";
     _panel.clock.text = [f stringFromDate:[NSDate date]];
@@ -283,7 +281,10 @@
         [r.trailingAnchor constraintEqualToAnchor:v.trailingAnchor constant:-12],
         [r.centerYAnchor constraintEqualToAnchor:v.centerYAnchor]
     ]];
-    if (action) [v addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:action]];
+    if (action) {
+        v.userInteractionEnabled = YES;
+        [v addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:action]];
+    }
     return v;
 }
 
@@ -335,7 +336,7 @@
     [self section:@"Injeção HID" into:s];
     [s addArrangedSubview:[self row:@"Bridge" value:([FFTouchInjector shared].ready ? @"OK" : @"FALHA") action:NULL id:@""]];
     [s addArrangedSubview:[self row:@"Multi-touch" value:@"Coleção atômica" action:NULL id:@""]];
-    [s addArrangedSubview:[self row:@"Anti-ban" value:@"Jitter + pressão + delay" action:NULL id:@""]];
+    [s addArrangedSubview:[self row:@"Anti-ban" value:@"Jitter + pressão" action:NULL id:@""]];
     [s addArrangedSubview:[self row:@"Tecla FPS" value:[self keyName:[FFProfile shared].fpsKey]
                             action:@selector(captureFpsKey) id:@""]];
 }
@@ -443,22 +444,24 @@
 }
 
 - (void)captureFpsKey {
+    __weak typeof(self) w = self;
     [self capture:^(NSInteger k) {
         [FFProfile shared].fpsKey = k;
         [[FFProfile shared] save];
-        [self showTab:self->_tab];
+        [w showTab:w->_tab];
     }];
 }
 
 - (void)captureKey:(UITapGestureRecognizer *)g {
     NSString *uid = g.view.accessibilityIdentifier;
     if (!uid.length) return;
+    __weak typeof(self) w = self;
     [self capture:^(NSInteger k) {
         for (FFMarker *m in [FFProfile shared].markers) {
             if ([m.uid isEqualToString:uid]) { m.key = k; break; }
         }
         [[FFProfile shared] save];
-        [self showTab:self->_tab];
+        [w showTab:w->_tab];
     }];
 }
 
