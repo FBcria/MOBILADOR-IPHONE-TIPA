@@ -135,11 +135,13 @@
     NSMutableDictionary<NSString *, UIView *> *_markerViews;
     NSTimer *_ticker;
     NSInteger _tab;
+    BOOL _firstRefresh;
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
     FFLog(@"viewDidLoad inicio");
+    _firstRefresh = YES;
     _markerViews = [NSMutableDictionary dictionary];
     self.view.backgroundColor = [UIColor colorWithRed:0.04 green:0.09 blue:0.11 alpha:1];
     @try {
@@ -152,7 +154,10 @@
     _ticker = [NSTimer scheduledTimerWithTimeInterval:0.7 repeats:YES block:^(NSTimer *t) {
         [self refresh];
     }];
-    FFLog(@"viewDidLoad fim");
+    FFLog(@"viewDidLoad fim - refresh adiado");
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self refresh];
+    });
 }
 
 - (BOOL)prefersStatusBarHidden {
@@ -164,6 +169,7 @@
 }
 
 - (void)build {
+    FFLog(@"build: titulo");
     UILabel *title = [UILabel new];
     title.text = @"FF EXTERNAL";
     title.font = [UIFont systemFontOfSize:30 weight:UIFontWeightHeavy];
@@ -177,6 +183,7 @@
     _status.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:_status];
 
+    FFLog(@"build: botao hud");
     _hud = [UIButton buttonWithType:UIButtonTypeSystem];
     [_hud setTitle:@"ATIVAR HUD" forState:UIControlStateNormal];
     _hud.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightBold];
@@ -185,6 +192,7 @@
     [_hud addTarget:self action:@selector(toggleHUD) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:_hud];
 
+    FFLog(@"build: painel");
     _panel = [[FFPanel alloc] initWithFrame:CGRectZero];
     _panel.translatesAutoresizingMaskIntoConstraints = NO;
     _panel.onClose = ^{
@@ -192,6 +200,7 @@
     };
     [self.view addSubview:_panel];
 
+    FFLog(@"build: tela");
     _screen = [UIView new];
     _screen.backgroundColor = [UIColor colorWithWhite:0 alpha:0.55];
     _screen.layer.cornerRadius = 12;
@@ -201,6 +210,7 @@
     [_screen addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self
                                                                          action:@selector(addMarker:)]];
 
+    FFLog(@"build: constraints");
     [NSLayoutConstraint activateConstraints:@[
         [title.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:14],
         [title.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:24],
@@ -220,10 +230,12 @@
         [_screen.trailingAnchor constraintEqualToAnchor:_panel.leadingAnchor constant:-16]
     ]];
 
+    FFLog(@"build: tabs");
     [_panel setTabs:@[@"Combat", @"Visuals", @"Engine", @"Settings"]
           selected:0 target:self action:@selector(tabTapped:)];
+    FFLog(@"build: showTab");
     [self showTab:0];
-    [self refresh];
+    FFLog(@"build: fim");
 }
 
 - (void)viewDidAppear:(BOOL)animated {
@@ -258,26 +270,39 @@
 }
 
 - (void)refresh {
-    BOOL running = [FFLauncher isRunning];
-    _status.text = running ? @"● Free Fire em execução — HUD liberado" : @"○ Abra o Free Fire primeiro";
-    _status.textColor = running ? UIColor.systemGreenColor : UIColor.systemGrayColor;
+    if (_firstRefresh) FFLog(@"refresh inicio");
+    @try {
+        BOOL running = [FFLauncher isRunning];
+        if (_firstRefresh) FFLog(@"refresh launcher=%d", running);
+        _status.text = running ? @"● Free Fire em execução — HUD liberado" : @"○ Abra o Free Fire primeiro";
+        _status.textColor = running ? UIColor.systemGreenColor : UIColor.systemGrayColor;
 
-    BOOL active = [FFOverlay shared].active;
-    _hud.enabled = running || active;
-    _hud.backgroundColor = active ? UIColor.systemRedColor
-                                  : (running ? UIColor.whiteColor
-                                             : [UIColor colorWithWhite:1 alpha:0.14]);
-    [_hud setTitleColor:(active ? UIColor.whiteColor
-                                : (running ? UIColor.blackColor
-                                           : [UIColor colorWithWhite:1 alpha:0.35]))
-               forState:UIControlStateNormal];
-    [_hud setTitle:(active ? @"DESATIVAR HUD" : @"ATIVAR HUD") forState:UIControlStateNormal];
+        BOOL active = [FFOverlay shared].active;
+        if (_firstRefresh) FFLog(@"refresh overlay=%d", active);
+        _hud.enabled = running || active;
+        _hud.backgroundColor = active ? UIColor.systemRedColor
+                                      : (running ? UIColor.whiteColor
+                                                 : [UIColor colorWithWhite:1 alpha:0.14]);
+        [_hud setTitleColor:(active ? UIColor.whiteColor
+                                    : (running ? UIColor.blackColor
+                                               : [UIColor colorWithWhite:1 alpha:0.35]))
+                   forState:UIControlStateNormal];
+        [_hud setTitle:(active ? @"DESATIVAR HUD" : @"ATIVAR HUD") forState:UIControlStateNormal];
 
-    NSDateFormatter *f = [NSDateFormatter new];
-    f.dateFormat = @"HH:mm:ss";
-    _panel.clock.text = [f stringFromDate:[NSDate date]];
-    _panel.fpsLabel.text = [FFMappingEngine shared].fpsMode ? @"FPS ON" : @"FPS OFF";
-    _panel.fpsLabel.textColor = [FFMappingEngine shared].fpsMode ? _panel.accent : UIColor.whiteColor;
+        NSDateFormatter *f = [NSDateFormatter new];
+        f.dateFormat = @"HH:mm:ss";
+        _panel.clock.text = [f stringFromDate:[NSDate date]];
+
+        if (_firstRefresh) FFLog(@"refresh mapping");
+        _panel.fpsLabel.text = [FFMappingEngine shared].fpsMode ? @"FPS ON" : @"FPS OFF";
+        _panel.fpsLabel.textColor = [FFMappingEngine shared].fpsMode ? _panel.accent : UIColor.whiteColor;
+    } @catch (NSException *e) {
+        FFLog(@"EXC refresh: %@ | %@", e.name, e.reason);
+    }
+    if (_firstRefresh) {
+        FFLog(@"refresh fim");
+        _firstRefresh = NO;
+    }
 }
 
 - (void)toggleHUD {
