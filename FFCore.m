@@ -30,20 +30,20 @@ typedef void (*PFNSetSender)(IOHIDEventRef, uint64_t);
 typedef int32_t (*PFNSBSPid)(CFStringRef);
 typedef int32_t (*PFNSBSLaunch)(CFStringRef, Boolean);
 
-static PFNCreate      pCreate;
-static PFNDispatch    pDispatch;
-static PFNSchedule    pSchedule;
-static PFNSetMatching pSetMatching;
+static PFNCreate       pCreate;
+static PFNDispatch     pDispatch;
+static PFNSchedule     pSchedule;
+static PFNSetMatching  pSetMatching;
 static PFNCopyServices pCopyServices;
-static PFNServiceProp pServiceProp;
-static PFNCollection  pCollection;
-static PFNFinger      pFinger;
-static PFNAppend      pAppend;
-static PFNSetInt      pSetInt;
-static PFNSetFloat    pSetFloat;
-static PFNSetSender   pSetSender;
-static PFNSBSPid      pSBSProcessID;
-static PFNSBSLaunch   pSBSLaunch;
+static PFNServiceProp  pServiceProp;
+static PFNCollection   pCollection;
+static PFNFinger       pFinger;
+static PFNAppend       pAppend;
+static PFNSetInt       pSetInt;
+static PFNSetFloat     pSetFloat;
+static PFNSetSender    pSetSender;
+static PFNSBSPid       pSBSProcessID;
+static PFNSBSLaunch    pSBSLaunch;
 
 static uint64_t gRealSenderID = 0;
 
@@ -67,8 +67,6 @@ static void ff_resolve(void) {
     });
 }
 
-/// Le o senderID do digitalizador real da tela. Usar o mesmo sender que o
-/// hardware faz o toque injetado passar por dedo de verdade.
 static uint64_t ff_real_sender(void) {
     if (gRealSenderID) return gRealSenderID;
     if (!pCreate || !pSetMatching || !pCopyServices || !pServiceProp) return 0;
@@ -100,12 +98,28 @@ static uint64_t ff_real_sender(void) {
     return gRealSenderID;
 }
 
-#pragma mark - Chips
+#pragma mark - Geometria
 
 CGRect FFChipRect(NSUInteger i) {
     return CGRectMake(8 + i * 86.0, 3.0, 80.0, 20.0);
 }
 NSUInteger FFChipCount(void) { return 4; }
+
+CGRect FFBallRect(CGPoint c) {
+    return CGRectMake(c.x - 24, c.y - 24, 48, 48);
+}
+
+CGRect FFPanelRect(void) {
+    CGSize s = [FFDevice size];
+    CGFloat w = MIN(430.0, s.width - 60.0);
+    CGFloat h = 226.0;
+    return CGRectMake((s.width - w) / 2.0, (s.height - h) / 2.0, w, h);
+}
+
+CGRect FFCloseRect(void) {
+    CGRect p = FFPanelRect();
+    return CGRectMake(CGRectGetMaxX(p) - 44, CGRectGetMinY(p) + 6, 36, 36);
+}
 
 #pragma mark - Marker
 
@@ -171,6 +185,10 @@ NSUInteger FFChipCount(void) { return 4; }
     for (NSDictionary *md in j[@"markers"]) [p.markers addObject:[FFMarker fromDict:md]];
     p.sensitivity = [j[@"sensitivity"] doubleValue] ?: 1.0;
     p.fpsKey = [j[@"fpsKey"] integerValue];
+    p.ballX = [j[@"ballX"] doubleValue] ?: 0.08;
+    p.ballY = [j[@"ballY"] doubleValue] ?: 0.82;
+    p.invertX = [j[@"invertX"] boolValue];
+    p.invertY = [j[@"invertY"] boolValue];
     return p;
 }
 
@@ -189,6 +207,8 @@ NSUInteger FFChipCount(void) { return 4; }
     p.markers = [NSMutableArray array];
     p.sensitivity = 1.0;
     p.fpsKey = 0x06;
+    p.ballX = 0.08;
+    p.ballY = 0.82;
 
     FFMarker *stick = [FFMarker new];
     stick.type = FFMarkerTypeStick4;
@@ -228,7 +248,9 @@ NSUInteger FFChipCount(void) { return 4; }
     NSMutableArray *arr = [NSMutableArray array];
     for (FFMarker *m in self.markers) [arr addObject:[m dict]];
     NSDictionary *j = @{ @"markers": arr, @"sensitivity": @(self.sensitivity),
-                         @"fpsKey": @(self.fpsKey) };
+                         @"fpsKey": @(self.fpsKey), @"ballX": @(self.ballX),
+                         @"ballY": @(self.ballY), @"invertX": @(self.invertX),
+                         @"invertY": @(self.invertY) };
     [[NSJSONSerialization dataWithJSONObject:j options:0 error:nil] writeToFile:[FFProfile path] atomically:YES];
 }
 @end
@@ -463,6 +485,8 @@ NSUInteger FFChipCount(void) { return 4; }
     BOOL _capturing;
     FFMarkerType _captureType;
     NSInteger _captureStep;
+    BOOL _dragBall;
+    CGPoint _ballGrab;
 }
 
 + (instancetype)shared {
@@ -494,10 +518,16 @@ NSUInteger FFChipCount(void) { return 4; }
 - (FFMarkerType)capturingType { return _captureType; }
 - (NSInteger)capturingStep { return _captureStep; }
 
+- (void)resetCursor {
+    [_lock lock];
+    _cursor = CGPointMake([FFDevice size].width / 2, [FFDevice size].height / 2);
+    [_lock unlock];
+}
+
 - (void)start {
     if (_running) return;
     _running = YES;
-    _cursor = CGPointMake([FFDevice size].width / 2, [FFDevice size].height / 2);
+    [self resetCursor];
     _timer = [NSTimer timerWithTimeInterval:1.0 / 60.0 repeats:YES block:^(NSTimer *t) { [self tick]; }];
     [[NSRunLoop mainRunLoop] addTimer:_timer forMode:NSRunLoopCommonModes];
 }
@@ -505,6 +535,7 @@ NSUInteger FFChipCount(void) { return 4; }
 - (void)stop {
     _running = NO;
     _capturing = NO;
+    _dragBall = NO;
     [_timer invalidate]; _timer = nil;
     [[FFTouchInjector shared] releaseAll];
     [_keys removeAllObjects]; [_buttons removeAllObjects]; _fps = NO;
@@ -516,7 +547,6 @@ NSUInteger FFChipCount(void) { return 4; }
     _captureType = type;
     _captureStep = 0;
     [_lock unlock];
-    FFLog(@"captura iniciada tipo %ld", (long)type);
 }
 
 - (void)cancelCapture {
@@ -585,7 +615,7 @@ NSUInteger FFChipCount(void) { return 4; }
         }
     }
 
-    if (!_fps && [_buttons containsObject:@(-1)])
+    if (!_fps && !p.panelOpen && !_dragBall && [_buttons containsObject:@(-1)])
         out[@9] = [NSValue valueWithCGPoint:[FFHumanizer jitter:_cursor]];
 
     return out;
@@ -598,30 +628,97 @@ NSUInteger FFChipCount(void) { return 4; }
     return -1;
 }
 
+- (UIInterfaceOrientation)orientation {
+    for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
+        if ([s isKindOfClass:[UIWindowScene class]])
+            return ((UIWindowScene *)s).interfaceOrientation;
+    }
+    return UIInterfaceOrientationLandscapeRight;
+}
+
 - (void)moved:(CGFloat)dx :(CGFloat)dy {
     [_lock lock];
-    CGFloat sens = [FFProfile shared].sensitivity * 1.35;
-    if (_fps) {
-        _fpsAccum.x += dx * sens; _fpsAccum.y += dy * sens;
-        [_lock unlock]; return;
+    FFProfile *p = [FFProfile shared];
+
+    CGFloat rx = dx, ry = dy;
+    switch ([self orientation]) {
+        case UIInterfaceOrientationLandscapeLeft:
+            rx = dy; ry = -dx; break;
+        case UIInterfaceOrientationLandscapeRight:
+            rx = -dy; ry = dx; break;
+        case UIInterfaceOrientationPortraitUpsideDown:
+            rx = -dx; ry = -dy; break;
+        default: break;
     }
+    if (p.invertX) rx = -rx;
+    if (p.invertY) ry = -ry;
+
+    CGFloat sens = p.sensitivity * 1.35;
     CGSize s = [FFDevice size];
-    CGFloat nx = MIN(MAX(_cursor.x + dx * sens, 0), s.width);
-    CGFloat ny = MIN(MAX(_cursor.y + dy * sens, 0), s.height);
+
+    if (_dragBall) {
+        CGPoint b = CGPointMake(p.ballX * s.width + rx, p.ballY * s.height + ry);
+        b.x = MIN(MAX(b.x, 26), s.width - 26);
+        b.y = MIN(MAX(b.y, 26), s.height - 26);
+        p.ballX = b.x / s.width;
+        p.ballY = b.y / s.height;
+        _cursor = b;
+        [_lock unlock];
+        return;
+    }
+
+    if (_fps) {
+        _fpsAccum.x += rx * sens;
+        _fpsAccum.y += ry * sens;
+        [_lock unlock];
+        return;
+    }
+
+    CGFloat nx = MIN(MAX(_cursor.x + rx * sens, 0), s.width);
+    CGFloat ny = MIN(MAX(_cursor.y + ry * sens, 0), s.height);
     _cursor = CGPointMake(nx, ny);
     [_lock unlock];
 }
 
 - (void)button:(NSInteger)b pressed:(BOOL)pressed {
+    FFProfile *p = [FFProfile shared];
     [_lock lock];
-    if (pressed && b == -1 && !_fps && !_capturing) {
-        NSInteger chip = [self chipAt:_cursor];
-        if (chip >= 0) {
-            [_lock unlock];
-            if (self.onChip) self.onChip(chip);
-            return;
+
+    if (b == -1 && !_fps && !_capturing) {
+        if (pressed) {
+            CGPoint ball = CGPointMake(p.ballX * [FFDevice size].width,
+                                       p.ballY * [FFDevice size].height);
+            if (CGRectContainsPoint(CGRectInset(FFBallRect(ball), -8, -8), _cursor)) {
+                _dragBall = YES;
+                _cursor = ball;
+                [_lock unlock];
+                return;
+            }
+            if (p.panelOpen) {
+                if (CGRectContainsPoint(FFCloseRect(), _cursor)) {
+                    p.panelOpen = NO;
+                    [p save];
+                    [_lock unlock];
+                    return;
+                }
+                if (CGRectContainsPoint(FFPanelRect(), _cursor)) {
+                    NSInteger chip = [self chipAt:_cursor];
+                    [_lock unlock];
+                    if (chip >= 0 && self.onChip) self.onChip(chip);
+                    return;
+                }
+            }
+        } else {
+            if (_dragBall) {
+                _dragBall = NO;
+                p.panelOpen = YES;
+                [p save];
+                [_lock unlock];
+                return;
+            }
         }
     }
+
     if (pressed) [_buttons addObject:@(b)]; else [_buttons removeObject:@(b)];
     [_lock unlock];
 }
@@ -644,12 +741,8 @@ NSUInteger FFChipCount(void) { return 4; }
         if (_captureStep < 4) sl[_captureStep] = @(k);
         target.slots = sl;
         _captureStep++;
-        if (_captureStep < 4) {
-            [p save];
-            return;
-        }
-        _capturing = NO;
         [p save];
+        if (_captureStep >= 4) _capturing = NO;
         return;
     }
 
@@ -745,12 +838,8 @@ NSUInteger FFChipCount(void) { return 4; }
 }
 
 + (void)launch {
-    FFLog(@"launch pedido");
     ff_resolve();
-    if (pSBSLaunch && pSBSLaunch(CFSTR("com.dts.freefireth"), false) == 0) {
-        FFLog(@"launch via SBS");
-        return;
-    }
+    if (pSBSLaunch && pSBSLaunch(CFSTR("com.dts.freefireth"), false) == 0) return;
     @try {
         Class wsCls = NSClassFromString(@"LSApplicationWorkspace");
         if (wsCls) {
@@ -758,14 +847,12 @@ NSUInteger FFChipCount(void) { return 4; }
             if (ws) {
                 ((void (*)(id, SEL, id))objc_msgSend)(ws,
                     @selector(openApplicationWithBundleID:), @"com.dts.freefireth");
-                FFLog(@"launch via workspace");
                 return;
             }
         }
     } @catch (NSException *e) {
         FFLog(@"EXC launch: %@", e.reason);
     }
-    FFLog(@"launch via URL");
     [[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"freefire://"]
                                        options:@{} completionHandler:nil];
 }
