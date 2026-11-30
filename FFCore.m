@@ -7,6 +7,17 @@
 #import <dlfcn.h>
 #import <objc/message.h>
 
+/// Fornecida normalmente pela compiler-rt; o LLD nao a resolve aqui.
+int __isPlatformVersionAtLeast(uint32_t major, uint32_t minor, uint32_t patch, uint32_t platform);
+
+int __isPlatformVersionAtLeast(uint32_t major, uint32_t minor, uint32_t patch, uint32_t platform) {
+    (void)platform;
+    NSOperatingSystemVersion v = [NSProcessInfo processInfo].operatingSystemVersion;
+    if (v.majorVersion != (NSInteger)major) return v.majorVersion > (NSInteger)major;
+    if (v.minorVersion != (NSInteger)minor) return v.minorVersion > (NSInteger)minor;
+    return v.patchVersion >= (NSInteger)patch;
+}
+
 static inline uint64_t ff_now(void) {
     return (uint64_t)(CACurrentMediaTime() * 1000000000.0);
 }
@@ -884,7 +895,6 @@ static BOOL gLandscape = NO;
     } @catch (NSException *e) {
         FFLog(@"EXC launch: %@", e.reason);
     }
-    [[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"firefire://"]];
     [[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"freefire://"]
                                        options:@{} completionHandler:nil];
 }
