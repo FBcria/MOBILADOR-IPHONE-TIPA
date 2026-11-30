@@ -1,0 +1,82 @@
+- (CMSampleBufferRef)render {
+    CVPixelBufferRef pb = NULL;
+    CVPixelBufferPoolCreatePixelBuffer(NULL, _pool, &pb);
+    if (!pb) return NULL;
+    CVPixelBufferLockBaseAddress(pb, 0);
+    void *base = CVPixelBufferGetBaseAddress(pb);
+    CGContextRef ctx = CGBitmapContextCreate(base, kRW, kRH, 8,
+        CVPixelBufferGetBytesPerRow(pb), CGColorSpaceCreateDeviceRGB(),
+        kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+    if (!ctx) { CVPixelBufferUnlockBaseAddress(pb, 0); CVPixelBufferRelease(pb); return NULL; }
+
+    CGContextTranslateCTM(ctx, 0, kRH);
+    CGContextScaleCTM(ctx, 1, -1);
+    CGContextSetAllowsAntialiasing(ctx, true);
+
+    CGSize s = [FFDevice size];
+    CGFloat sx = kRW / s.width, sy = kRH / s.height;
+    UIColor *accent = [UIColor colorWithRed:0 green:0.9 blue:0.63 alpha:1];
+    FFProfile *p = [FFProfile shared];
+    FFMappingEngine *e = [FFMappingEngine shared];
+
+    for (FFMarker *m in p.markers) {
+        if (m.type == FFMarkerTypeFPS) continue;
+        CGPoint c = CGPointMake(m.x * s.width * sx, m.y * s.height * sy);
+        CGFloat r = m.radius * s.width * sx;
+        CGRect rect = CGRectMake(c.x - r, c.y - r, r * 2, r * 2);
+        UIColor *col = (m.type == FFMarkerTypeAim) ? [UIColor colorWithRed:1 green:0.75 blue:0.2 alpha:1]
+                                                   : accent;
+        CGContextSetFillColorWithColor(ctx, [col colorWithAlphaComponent:0.12].CGColor);
+        CGContextFillEllipseInRect(ctx, rect);
+        CGContextSetStrokeColorWithColor(ctx, [col colorWithAlphaComponent:0.9].CGColor);
+        CGContextSetLineWidth(ctx, 2);
+        CGContextStrokeEllipseInRect(ctx, rect);
+        NSString *tag = (m.type == FFMarkerTypeAim) ? @"MIRAR · RMB"
+                       : [NSString stringWithFormat:@"%@ · %@", m.label, [self keyName:m.key]];
+        [self text:ctx string:tag at:CGPointMake(c.x, c.y + 4) size:11
+               color:UIColor.whiteColor center:YES right:NO];
+    }
+
+    if (e.fpsMode) {
+        for (FFMarker *m in p.markers) {
+            if (m.type != FFMarkerTypeFPS) continue;
+            CGPoint c = CGPointMake(m.x * s.width * sx, m.y * s.height * sy);
+            CGContextSetStrokeColorWithColor(ctx, [accent colorWithAlphaComponent:0.45].CGColor);
+            CGContextSetLineWidth(ctx, 1.5);
+            CGContextStrokeEllipseInRect(ctx, CGRectMake(c.x - 26, c.y - 26, 52, 52));
+            break;
+        }
+    }
+
+    if (p.panelOpen) {
+        [self drawPanel:ctx sx:sx sy:sy accent:accent];
+    } else {
+        CGPoint b = CGPointMake(p.ballX * s.width * sx, p.ballY * s.height * sy);
+        CGFloat br = 24 * sx;
+        CGContextSetFillColorWithColor(ctx, [UIColor colorWithWhite:0 alpha:0.55].CGColor);
+        CGContextFillEllipseInRect(ctx, CGRectMake(b.x - br, b.y - br, br * 2, br * 2));
+        CGContextSetStrokeColorWithColor(ctx, accent.CGColor);
+        CGContextSetLineWidth(ctx, 2);
+        CGContextStrokeEllipseInRect(ctx, CGRectMake(b.x - br, b.y - br, br * 2, br * 2));
+        CGContextSetFillColorWithColor(ctx, accent.CGColor);
+        CGContextFillEllipseInRect(ctx, CGRectMake(b.x - 7, b.y - 7, 14, 14));
+    }
+
+    if (!e.fpsMode) {
+        CGPoint c = CGPointMake(e.cursor.x * sx, e.cursor.y * sy);
+        CGContextSetFillColorWithColor(ctx, accent.CGColor);
+        CGContextFillEllipseInRect(ctx, CGRectMake(c.x - 5, c.y - 5, 10, 10));
+        CGContextSetStrokeColorWithColor(ctx, UIColor.whiteColor.CGColor);
+        CGContextSetLineWidth(ctx, 1.5);
+        CGContextStrokeEllipseInRect(ctx, CGRectMake(c.x - 5, c.y - 5, 10, 10));
+    }
+
+    CGContextRelease(ctx);
+    CVPixelBufferUnlockBaseAddress(pb, 0);
+
+    CMSampleBufferRef sb = NULL;
+    CMSampleTimingInfo t = { CMTimeMake(1, 60), CMClockGetTime(CMClockGetHostTimeClock()), kCMTimeInvalid };
+    CMSampleBufferCreateReadyWithImageBuffer(NULL, pb, _fmt, &t, &sb);
+    CVPixelBufferRelease(pb);
+    return sb;
+}
