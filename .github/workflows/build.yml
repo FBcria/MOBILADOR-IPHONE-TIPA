@@ -31,17 +31,31 @@ jobs:
       - name: libtinfo5 (dependência do clang)
         run: |
           set -euxo pipefail
-          BASE=http://archive.ubuntu.com/ubuntu/pool/universe/n/ncurses
-          mkdir -p /tmp/lib/x
-          for pkg in libtinfo5 libncurses5; do
-            DEB=$(curl -sf "$BASE/" | grep -o "${pkg}_[^\"]*_amd64\.deb" | sort -u | tail -n 1 || true)
-            if [ -n "$DEB" ]; then
-              curl -sf -o "/tmp/lib/$DEB" "$BASE/$DEB"
-              dpkg -x "/tmp/lib/$DEB" /tmp/lib/x || true
+          BASE=https://archive.ubuntu.com/ubuntu/pool/universe/n/ncurses
+          mkdir -p /tmp/lib/x /tmp/lib/dl
+          ok=0
+          for f in libtinfo5_6.3-2ubuntu0.1_amd64.deb libtinfo5_6.3-2_amd64.deb \
+                   libncurses5_6.3-2ubuntu0.1_amd64.deb libncurses5_6.3-2_amd64.deb; do
+            if curl -fsSL -o "/tmp/lib/dl/$f" "$BASE/$f"; then
+              dpkg -x "/tmp/lib/dl/$f" /tmp/lib/x && ok=1
             fi
           done
-          LIBS=$(find /tmp/lib/x -name "libtinfo.so.5*" -o -name "libncurses.so.5*" | head -n 1 | xargs -r dirname)
-          test -n "$LIBS"
+          if [ "$ok" = 0 ]; then
+            curl -fsSL "$BASE/" -o /tmp/lib/list.html || true
+            for f in $(grep -oE 'lib(tinfo5|ncurses5)_[^"]+_amd64\.deb' /tmp/lib/list.html | sort -u); do
+              if curl -fsSL -o "/tmp/lib/dl/$f" "$BASE/$f"; then
+                dpkg -x "/tmp/lib/dl/$f" /tmp/lib/x && ok=1
+              fi
+            done
+          fi
+          LIBS=$(find /tmp/lib/x \( -name 'libtinfo.so.5*' -o -name 'libncurses.so.5*' \) | head -n 1 | xargs -r dirname)
+          if [ -z "$LIBS" ]; then
+            echo "Nenhum .so.5 baixado, usando symlink para .so.6"
+            mkdir -p /tmp/lib/fake
+            ln -sf /lib/x86_64-linux-gnu/libtinfo.so.6 /tmp/lib/fake/libtinfo.so.5
+            ln -sf /lib/x86_64-linux-gnu/libncurses.so.6 /tmp/lib/fake/libncurses.so.5
+            LIBS=/tmp/lib/fake
+          fi
           echo "LD_LIBRARY_PATH=$LIBS" >> "$GITHUB_ENV"
           echo "libs em: $LIBS"
           LD_LIBRARY_PATH="$LIBS" "$THEOS/toolchain/linux/iphone/bin/clang" --version 2>&1 | head -n 3
