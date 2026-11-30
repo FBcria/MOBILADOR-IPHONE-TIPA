@@ -1,7 +1,7 @@
-#import "FFLog.h"
 #import "FFUI.h"
 #import "FFCore.h"
 #import "FFOverlay.h"
+#import "FFLog.h"
 
 @implementation FFPanel {
     UIView *_header;
@@ -90,7 +90,9 @@
     ]];
 }
 
-- (void)closeTapped { if (self.onClose) self.onClose(); }
+- (void)closeTapped {
+    if (self.onClose) self.onClose();
+}
 
 - (UILabel *)label:(NSString *)s size:(CGFloat)size weight:(UIFontWeight)w color:(UIColor *)c {
     UILabel *l = [UILabel new];
@@ -102,7 +104,10 @@
 }
 
 - (void)setTabs:(NSArray<NSString *> *)names selected:(NSInteger)sel target:(id)t action:(SEL)a {
-    for (UIView *v in _tabs.arrangedSubviews) { [_tabs removeArrangedSubview:v]; [v removeFromSuperview]; }
+    for (UIView *v in _tabs.arrangedSubviews) {
+        [_tabs removeArrangedSubview:v];
+        [v removeFromSuperview];
+    }
     for (NSInteger i = 0; i < (NSInteger)names.count; i++) {
         UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
         [b setTitle:names[i] forState:UIControlStateNormal];
@@ -144,12 +149,19 @@
         FFLog(@"EXC build: %@ | %@", e.name, e.reason);
         FFLog(@"%@", [e.callStackSymbols componentsJoinedByString:@"\n"]);
     }
-    _ticker = [NSTimer scheduledTimerWithTimeInterval:0.7 repeats:YES block:^(NSTimer *t) { [self refresh]; }];
+    _ticker = [NSTimer scheduledTimerWithTimeInterval:0.7 repeats:YES block:^(NSTimer *t) {
+        [self refresh];
+    }];
     FFLog(@"viewDidLoad fim");
 }
 
-- (BOOL)prefersStatusBarHidden { return YES; }
-- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskLandscape; }
+- (BOOL)prefersStatusBarHidden {
+    return YES;
+}
+
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    return UIInterfaceOrientationMaskLandscape;
+}
 
 - (void)build {
     UILabel *title = [UILabel new];
@@ -175,7 +187,9 @@
 
     _panel = [[FFPanel alloc] initWithFrame:CGRectZero];
     _panel.translatesAutoresizingMaskIntoConstraints = NO;
-    _panel.onClose = ^{ self->_panel.hidden = YES; };
+    _panel.onClose = ^{
+        self->_panel.hidden = YES;
+    };
     [self.view addSubview:_panel];
 
     _screen = [UIView new];
@@ -184,7 +198,8 @@
     _screen.clipsToBounds = YES;
     _screen.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:_screen];
-    [_screen addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(addMarker:)]];
+    [_screen addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self
+                                                                         action:@selector(addMarker:)]];
 
     [NSLayoutConstraint activateConstraints:@[
         [title.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:14],
@@ -205,7 +220,8 @@
         [_screen.trailingAnchor constraintEqualToAnchor:_panel.leadingAnchor constant:-16]
     ]];
 
-    [_panel setTabs:@[@"Combat", @"Visuals", @"Engine", @"Settings"] selected:0 target:self action:@selector(tabTapped:)];
+    [_panel setTabs:@[@"Combat", @"Visuals", @"Engine", @"Settings"]
+          selected:0 target:self action:@selector(tabTapped:)];
     [self showTab:0];
     [self refresh];
 }
@@ -219,7 +235,9 @@
     } @catch (NSException *e) {
         FFLog(@"EXC overlay: %@ | %@", e.name, e.reason);
     }
+
     __weak typeof(self) w = self;
+
     [FFOverlay shared].onStart = ^{
         FFLog(@"pip iniciou");
         [[FFMappingEngine shared] start];
@@ -227,21 +245,16 @@
         [FFLauncher launch];
         [w refresh];
     };
+
     [FFOverlay shared].onStop = ^{
         FFLog(@"pip parou");
         [[FFMappingEngine shared] stop];
         [FFSystemPointer hide:NO];
         [w refresh];
     };
+
     [self refresh];
     FFLog(@"viewDidAppear fim");
-}
-    [FFOverlay shared].onStop = ^{
-        [[FFMappingEngine shared] stop];
-        [FFSystemPointer hide:NO];
-        [w refresh];
-    };
-    [self refresh];
 }
 
 - (void)refresh {
@@ -252,9 +265,11 @@
     BOOL active = [FFOverlay shared].active;
     _hud.enabled = running || active;
     _hud.backgroundColor = active ? UIColor.systemRedColor
-                                  : (running ? UIColor.whiteColor : [UIColor colorWithWhite:1 alpha:0.14]);
+                                  : (running ? UIColor.whiteColor
+                                             : [UIColor colorWithWhite:1 alpha:0.14]);
     [_hud setTitleColor:(active ? UIColor.whiteColor
-                                : (running ? UIColor.blackColor : [UIColor colorWithWhite:1 alpha:0.35]))
+                                : (running ? UIColor.blackColor
+                                           : [UIColor colorWithWhite:1 alpha:0.35]))
                forState:UIControlStateNormal];
     [_hud setTitle:(active ? @"DESATIVAR HUD" : @"ATIVAR HUD") forState:UIControlStateNormal];
 
@@ -266,14 +281,21 @@
 }
 
 - (void)toggleHUD {
-    if ([FFOverlay shared].active) [[FFOverlay shared] stop]; else [[FFOverlay shared] start];
+    if ([FFOverlay shared].active) {
+        [[FFOverlay shared] stop];
+    } else {
+        [[FFOverlay shared] start];
+    }
 }
 
-- (void)tabTapped:(UIButton *)b { [self showTab:b.tag]; }
+- (void)tabTapped:(UIButton *)b {
+    [self showTab:b.tag];
+}
 
 - (void)showTab:(NSInteger)i {
     _tab = i;
-    [_panel setTabs:@[@"Combat", @"Visuals", @"Engine", @"Settings"] selected:i target:self action:@selector(tabTapped:)];
+    [_panel setTabs:@[@"Combat", @"Visuals", @"Engine", @"Settings"]
+          selected:i target:self action:@selector(tabTapped:)];
     for (UIView *v in _panel.content.subviews) [v removeFromSuperview];
     _screen.hidden = i != 0;
     if (i == 0) [self buildCombat];
@@ -284,7 +306,8 @@
 }
 
 - (void)section:(NSString *)t into:(UIStackView *)s {
-    [s addArrangedSubview:[_panel label:t.uppercaseString size:10 weight:UIFontWeightBold
+    [s addArrangedSubview:[_panel label:t.uppercaseString size:10
+                                 weight:UIFontWeightBold
                                   color:[_panel.accent colorWithAlphaComponent:0.8]]];
 }
 
@@ -296,7 +319,8 @@
     UILabel *l = [_panel label:title size:13 weight:UIFontWeightRegular color:UIColor.whiteColor];
     UILabel *r = [_panel label:value size:12 weight:UIFontWeightSemibold color:_panel.accent];
     r.textAlignment = NSTextAlignmentRight;
-    [v addSubview:l]; [v addSubview:r];
+    [v addSubview:l];
+    [v addSubview:r];
     [NSLayoutConstraint activateConstraints:@[
         [v.heightAnchor constraintEqualToConstant:38],
         [l.leadingAnchor constraintEqualToAnchor:v.leadingAnchor constant:12],
@@ -343,7 +367,8 @@
     UIStackView *s = [self stackInContent];
     [self section:@"Sensibilidade" into:s];
     UISlider *sl = [UISlider new];
-    sl.minimumValue = 0.2; sl.maximumValue = 4.0;
+    sl.minimumValue = 0.2;
+    sl.maximumValue = 4.0;
     sl.value = [FFProfile shared].sensitivity;
     [sl addTarget:self action:@selector(sensChanged:) forControlEvents:UIControlEventValueChanged];
     [s addArrangedSubview:sl];
@@ -357,18 +382,21 @@
 - (void)buildEngine {
     UIStackView *s = [self stackInContent];
     [self section:@"Injeção HID" into:s];
-    [s addArrangedSubview:[self row:@"Bridge" value:([FFTouchInjector shared].ready ? @"OK" : @"FALHA") action:NULL id:@""]];
+    [s addArrangedSubview:[self row:@"Bridge"
+                              value:([FFTouchInjector shared].ready ? @"OK" : @"FALHA")
+                             action:NULL id:@""]];
     [s addArrangedSubview:[self row:@"Multi-touch" value:@"Coleção atômica" action:NULL id:@""]];
     [s addArrangedSubview:[self row:@"Anti-ban" value:@"Jitter + pressão" action:NULL id:@""]];
     [s addArrangedSubview:[self row:@"Tecla FPS" value:[self keyName:[FFProfile shared].fpsKey]
-                            action:@selector(captureFpsKey) id:@""]];
+                             action:@selector(captureFpsKey) id:@""]];
 }
 
 - (void)buildSettings {
     UIStackView *s = [self stackInContent];
     [self section:@"Perfil" into:s];
     [s addArrangedSubview:[self row:@"Bundle" value:@"com.dts.freefireth" action:NULL id:@""]];
-    [s addArrangedSubview:[self row:@"Restaurar layout" value:@"PADRÃO" action:@selector(resetProfile) id:@""]];
+    [s addArrangedSubview:[self row:@"Restaurar layout" value:@"PADRÃO"
+                             action:@selector(resetProfile) id:@""]];
 }
 
 - (void)reloadMarkers {
@@ -390,8 +418,10 @@
             [l.centerYAnchor constraintEqualToAnchor:v.centerYAnchor]
         ]];
         [_screen addSubview:v];
-        [v addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragMarker:)]];
-        [v addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(removeMarker:)]];
+        [v addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self
+                                                                      action:@selector(dragMarker:)]];
+        [v addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self
+                                                                            action:@selector(removeMarker:)]];
         _markerViews[m.uid] = v;
     }
     [self layoutMarkers];
@@ -488,10 +518,13 @@
 
 - (void)capture:(void (^)(NSInteger))done {
     UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Pressione a tecla"
-        message:@"Ou toque para usar mouse esquerdo" preferredStyle:UIAlertControllerStyleAlert];
-    [a addAction:[UIAlertAction actionWithTitle:@"Mouse Esquerdo" style:UIAlertActionStyleDefault
-        handler:^(UIAlertAction *x) { done(-1); }]];
-    [a addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:nil]];
+        message:@"Ou toque para usar mouse esquerdo"
+        preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Mouse Esquerdo"
+                                          style:UIAlertActionStyleDefault
+                                        handler:^(UIAlertAction *x) { done(-1); }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancelar"
+                                          style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:a animated:YES completion:nil];
 
     void (^prev)(NSInteger, BOOL) = [FFInputMonitor shared].onKey;
