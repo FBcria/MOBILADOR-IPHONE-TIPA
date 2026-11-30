@@ -7,7 +7,7 @@ FFExternal_FILES = main.m AppDelegate.m FFCore.m FFOverlay.m FFUI.m
 FFExternal_FRAMEWORKS = UIKit AVKit AVFoundation GameController CoreText QuartzCore IOKit CoreVideo
 FFExternal_PRIVATE_FRAMEWORKS = SpringBoardServices
 FFExternal_CODESIGN_FLAGS = -Sentitlements.plist
-FFExternal_CFLAGS = -fobjc-arc -Wno-everything
+FFExternal_CFLAGS = -fobjc-arc -fno-modules -Wno-everything
 
 include $(THEOS)/makefiles/common.mk
 include $(THEOS)/makefiles/application.mk
