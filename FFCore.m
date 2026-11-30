@@ -229,26 +229,37 @@ static inline uint64_t ff_now(void) {
 
 - (instancetype)init {
     if ((self = [super init])) {
-        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(conn:)
-            name:GCControllerDidConnectNotification object:nil];
-        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(conn:)
-            name:GCKeyboardDidConnectNotification object:nil];
-        [GCController startWirelessControllerDiscoveryWithCompletionHandler:nil];
-        for (GCController *c in [GCController controllers]) {
-            GCMouse *m = c.mouse;
-            if (m) [self attachMouse:m];
-        }
+        NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+        [nc addObserver:self selector:@selector(mouseConnected:)
+                   name:GCMouseDidConnectNotification object:nil];
+        [nc addObserver:self selector:@selector(mouseDisconnected:)
+                   name:GCMouseDidDisconnectNotification object:nil];
+        [nc addObserver:self selector:@selector(keyboardConnected:)
+                   name:GCKeyboardDidConnectNotification object:nil];
+
+        for (GCMouse *m in [GCMouse mice]) [self attachMouse:m];
+        GCMouse *cur = [GCMouse current];
+        if (cur) [self attachMouse:cur];
         GCKeyboard *k = [GCKeyboard coalescedKeyboard];
         if (k) [self attachKeyboard:k];
     }
     return self;
 }
 
-- (void)conn:(NSNotification *)n {
-    if ([n.object isKindOfClass:[GCController class]]) {
-        GCMouse *m = [(GCController *)n.object mouse];
-        if (m) [self attachMouse:m];
-    }
+- (void)mouseConnected:(NSNotification *)n {
+    if ([n.object isKindOfClass:[GCMouse class]]) [self attachMouse:(GCMouse *)n.object];
+}
+
+- (void)mouseDisconnected:(NSNotification *)n {
+    GCMouse *m = (GCMouse *)n.object;
+    if (![m isKindOfClass:[GCMouse class]]) return;
+    m.mouseInput.mouseMovedHandler = nil;
+    m.mouseInput.leftButton.valueChangedHandler = nil;
+    m.mouseInput.rightButton.valueChangedHandler = nil;
+    m.mouseInput.middleButton.valueChangedHandler = nil;
+}
+
+- (void)keyboardConnected:(NSNotification *)n {
     if ([n.object isKindOfClass:[GCKeyboard class]]) [self attachKeyboard:(GCKeyboard *)n.object];
 }
 
