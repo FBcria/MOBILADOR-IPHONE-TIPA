@@ -15,7 +15,7 @@ jobs:
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
             bash git curl xz-utils make ca-certificates file \
-            clang lld llvm libxml2 libplist-utils rsync perl python3
+            clang lld lld-14 llvm libxml2 libplist-utils rsync perl python3
 
       - uses: actions/checkout@v4
 
@@ -30,13 +30,28 @@ jobs:
           set -euxo pipefail
           TC=/root/theos/toolchain/linux/iphone/bin
           mkdir -p "$TC"
+
+          find_tool() {
+            local n="$1" hit
+            if command -v "$n" >/dev/null 2>&1; then command -v "$n"; return 0; fi
+            hit=$(ls -1 /usr/lib/llvm-*/bin/"$n" 2>/dev/null | head -n 1 || true)
+            if [ -n "$hit" ]; then echo "$hit"; return 0; fi
+            hit=$(ls -1 /usr/bin/"$n"* 2>/dev/null | head -n 1 || true)
+            if [ -n "$hit" ]; then echo "$hit"; return 0; fi
+            echo "nao encontrado: $n" >&2
+            return 1
+          }
+
           for t in clang clang++ llvm-ar llvm-ranlib llvm-strip; do
-            ln -sf "$(command -v $t)" "$TC/${t#llvm-}"
+            ln -sf "$(find_tool "$t")" "$TC/${t#llvm-}"
           done
-          ln -sf "$(command -v ld64.lld)" "$TC/ld64"
+          ln -sf "$(find_tool ld64.lld)" "$TC/ld64"
+
+          for f in clang clang++ ld64 ar ranlib strip; do test -x "$TC/$f"; done
+
           ls -l "$TC"
           "$TC/clang" --version | head -n 1
-          "$TC/ld64" --version | head -n 1
+          "$TC/ld64" --version 2>&1 | head -n 1
 
       - name: SDK
         run: |
