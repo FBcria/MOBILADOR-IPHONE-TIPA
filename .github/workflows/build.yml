@@ -14,7 +14,7 @@ jobs:
         run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
-            bash git curl xz-utils make ca-certificates file \
+            bash git curl xz-utils make ca-certificates file zip \
             clang lld lld-14 llvm libxml2 libplist-utils rsync perl python3
 
       - uses: actions/checkout@v4
@@ -105,10 +105,18 @@ jobs:
           set -euxo pipefail
           APP=$(find .theos/obj -type d -name "FFExternal.app" | head -n 1)
           test -n "$APP"
+          rm -rf Payload FFExternal.tipa
           mkdir -p Payload
           cp -R "$APP" Payload/
           ldid -Sentitlements.plist Payload/FFExternal.app/FFExternal
-          zip -qry FFExternal.tipa Payload
+          if command -v zip >/dev/null 2>&1; then
+            zip -qry FFExternal.tipa Payload
+          else
+            python3 -m zipfile -c FFExternal.tipa Payload
+          fi
+          test -s FFExternal.tipa
+          ls -l FFExternal.tipa
+          unzip -l FFExternal.tipa | head -n 10 || true
 
       - uses: actions/upload-artifact@v4
         with:
