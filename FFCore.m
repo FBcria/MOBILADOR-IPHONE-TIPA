@@ -14,6 +14,9 @@ static inline uint64_t ff_now(void) {
 typedef IOHIDEventSystemClientRef (*PFNCreate)(CFAllocatorRef, int, CFDictionaryRef);
 typedef void (*PFNDispatch)(IOHIDEventSystemClientRef, IOHIDEventRef);
 typedef void (*PFNSchedule)(IOHIDEventSystemClientRef, CFRunLoopRef, CFStringRef);
+typedef void (*PFNSetMatching)(IOHIDEventSystemClientRef, CFDictionaryRef);
+typedef CFArrayRef (*PFNCopyServices)(IOHIDEventSystemClientRef);
+typedef CFTypeRef (*PFNServiceProp)(IOHIDServiceClientRef, CFStringRef);
 typedef IOHIDEventRef (*PFNCollection)(CFAllocatorRef, uint64_t, uint32_t, uint32_t, uint32_t,
     uint32_t, uint32_t, IOHIDFloat, IOHIDFloat, IOHIDFloat, IOHIDFloat, IOHIDFloat,
     boolean_t, boolean_t, uint32_t);
@@ -22,6 +25,7 @@ typedef IOHIDEventRef (*PFNFinger)(CFAllocatorRef, uint64_t, uint32_t, uint32_t,
     boolean_t, boolean_t, uint32_t);
 typedef void (*PFNAppend)(IOHIDEventRef, IOHIDEventRef);
 typedef void (*PFNSetInt)(IOHIDEventRef, IOHIDEventField, int);
+typedef void (*PFNSetFloat)(IOHIDEventRef, IOHIDEventField, IOHIDFloat);
 typedef void (*PFNSetSender)(IOHIDEventRef, uint64_t);
 typedef int32_t (*PFNSBSPid)(CFStringRef);
 typedef int32_t (*PFNSBSLaunch)(CFStringRef, Boolean);
@@ -29,35 +33,89 @@ typedef int32_t (*PFNSBSLaunch)(CFStringRef, Boolean);
 static PFNCreate      pCreate;
 static PFNDispatch    pDispatch;
 static PFNSchedule    pSchedule;
+static PFNSetMatching pSetMatching;
+static PFNCopyServices pCopyServices;
+static PFNServiceProp pServiceProp;
 static PFNCollection  pCollection;
 static PFNFinger      pFinger;
 static PFNAppend      pAppend;
 static PFNSetInt      pSetInt;
+static PFNSetFloat    pSetFloat;
 static PFNSetSender   pSetSender;
 static PFNSBSPid      pSBSProcessID;
 static PFNSBSLaunch   pSBSLaunch;
 
+static uint64_t gRealSenderID = 0;
+
 static void ff_resolve(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        pCreate       = (PFNCreate)dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientCreateWithType");
-        pDispatch     = (PFNDispatch)dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientDispatchEvent");
-        pSchedule     = (PFNSchedule)dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientScheduleWithRunLoop");
-        pCollection   = (PFNCollection)dlsym(RTLD_DEFAULT, "IOHIDEventCreateDigitizerEvent");
-        pFinger       = (PFNFinger)dlsym(RTLD_DEFAULT, "IOHIDEventCreateDigitizerFingerEvent");
-        pAppend       = (PFNAppend)dlsym(RTLD_DEFAULT, "IOHIDEventAppendEvent");
-        pSetInt       = (PFNSetInt)dlsym(RTLD_DEFAULT, "IOHIDEventSetIntegerValue");
-        pSetSender    = (PFNSetSender)dlsym(RTLD_DEFAULT, "IOHIDEventSetSenderID");
-        pSBSProcessID = (PFNSBSPid)dlsym(RTLD_DEFAULT, "SBSProcessIDForDisplayIdentifier");
-        pSBSLaunch    = (PFNSBSLaunch)dlsym(RTLD_DEFAULT, "SBSLaunchApplicationWithIdentifier");
+        pCreate        = (PFNCreate)dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientCreateWithType");
+        pDispatch      = (PFNDispatch)dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientDispatchEvent");
+        pSchedule      = (PFNSchedule)dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientScheduleWithRunLoop");
+        pSetMatching   = (PFNSetMatching)dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientSetMatching");
+        pCopyServices  = (PFNCopyServices)dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientCopyServices");
+        pServiceProp   = (PFNServiceProp)dlsym(RTLD_DEFAULT, "IOHIDServiceClientCopyProperty");
+        pCollection    = (PFNCollection)dlsym(RTLD_DEFAULT, "IOHIDEventCreateDigitizerEvent");
+        pFinger        = (PFNFinger)dlsym(RTLD_DEFAULT, "IOHIDEventCreateDigitizerFingerEvent");
+        pAppend        = (PFNAppend)dlsym(RTLD_DEFAULT, "IOHIDEventAppendEvent");
+        pSetInt        = (PFNSetInt)dlsym(RTLD_DEFAULT, "IOHIDEventSetIntegerValue");
+        pSetFloat      = (PFNSetFloat)dlsym(RTLD_DEFAULT, "IOHIDEventSetFloatValue");
+        pSetSender     = (PFNSetSender)dlsym(RTLD_DEFAULT, "IOHIDEventSetSenderID");
+        pSBSProcessID  = (PFNSBSPid)dlsym(RTLD_DEFAULT, "SBSProcessIDForDisplayIdentifier");
+        pSBSLaunch     = (PFNSBSLaunch)dlsym(RTLD_DEFAULT, "SBSLaunchApplicationWithIdentifier");
     });
 }
+
+/// Le o senderID do digitalizador real da tela. Usar o mesmo sender que o
+/// hardware faz o toque injetado passar por dedo de verdade.
+static uint64_t ff_real_sender(void) {
+    if (gRealSenderID) return gRealSenderID;
+    if (!pCreate || !pSetMatching || !pCopyServices || !pServiceProp) return 0;
+
+    IOHIDEventSystemClientRef c = pCreate(kCFAllocatorDefault,
+                                          kIOHIDEventSystemClientTypeMonitor, NULL);
+    if (!c) return 0;
+
+    NSDictionary *match = @{ @"PrimaryUsagePage": @(0x0D), @"PrimaryUsage": @(0x04) };
+    pSetMatching(c, (__bridge CFDictionaryRef)match);
+
+    CFArrayRef svcs = pCopyServices(c);
+    if (svcs) {
+        for (CFIndex i = 0; i < CFArrayGetCount(svcs) && !gRealSenderID; i++) {
+            IOHIDServiceClientRef s = (IOHIDServiceClientRef)CFArrayGetValueAtIndex(svcs, i);
+            CFTypeRef v = pServiceProp(s, CFSTR("SenderID"));
+            if (v) {
+                if (CFGetTypeID(v) == CFNumberGetTypeID()) {
+                    int64_t n = 0;
+                    CFNumberGetValue((CFNumberRef)v, kCFNumberSInt64Type, &n);
+                    if (n) gRealSenderID = (uint64_t)n;
+                }
+                CFRelease(v);
+            }
+        }
+        CFRelease(svcs);
+    }
+    FFLog(@"senderID real = 0x%llx", gRealSenderID);
+    return gRealSenderID;
+}
+
+#pragma mark - Chips
+
+CGRect FFChipRect(NSUInteger i) {
+    return CGRectMake(8 + i * 86.0, 3.0, 80.0, 20.0);
+}
+NSUInteger FFChipCount(void) { return 4; }
 
 #pragma mark - Marker
 
 @implementation FFMarker
 - (instancetype)init {
-    if ((self = [super init])) { _uid = [NSUUID UUID].UUIDString; _radius = 0.055; }
+    if ((self = [super init])) {
+        _uid = [NSUUID UUID].UUIDString;
+        _radius = 0.055;
+        _slots = @[@0x16, @0x14, @0x1A, @0x07];
+    }
     return self;
 }
 - (CGPoint)center {
@@ -66,21 +124,29 @@ static void ff_resolve(void) {
 }
 - (NSDictionary *)dict {
     return @{ @"uid": self.uid, @"type": @(self.type), @"key": @(self.key),
-              @"label": self.label ?: @"", @"x": @(self.x), @"y": @(self.y), @"r": @(self.radius) };
+              @"slots": self.slots ?: @[], @"label": self.label ?: @"",
+              @"x": @(self.x), @"y": @(self.y), @"r": @(self.radius),
+              @"locked": @(self.locked) };
 }
 + (instancetype)fromDict:(NSDictionary *)d {
     FFMarker *m = [FFMarker new];
-    m.uid = d[@"uid"]; m.type = [d[@"type"] integerValue];
-    m.key = [d[@"key"] integerValue]; m.label = d[@"label"];
-    m.x = [d[@"x"] doubleValue]; m.y = [d[@"y"] doubleValue];
+    m.uid = d[@"uid"];
+    m.type = [d[@"type"] integerValue];
+    m.key = [d[@"key"] integerValue];
+    if ([d[@"slots"] count] == 4) m.slots = d[@"slots"];
+    m.label = d[@"label"];
+    m.x = [d[@"x"] doubleValue];
+    m.y = [d[@"y"] doubleValue];
     m.radius = [d[@"r"] doubleValue];
+    m.locked = [d[@"locked"] boolValue];
     return m;
 }
 + (NSString *)titleForType:(FFMarkerType)t {
     switch (t) {
         case FFMarkerTypeTap: return @"TOQUE";
         case FFMarkerTypeHold: return @"SEGURAR";
-        case FFMarkerTypeJoystick: return @"ANALÓGICO";
+        case FFMarkerTypeStick4: return @"ANALÓGICO";
+        case FFMarkerTypeAim: return @"MIRAR";
         default: return @"FPS";
     }
 }
@@ -105,7 +171,6 @@ static void ff_resolve(void) {
     for (NSDictionary *md in j[@"markers"]) [p.markers addObject:[FFMarker fromDict:md]];
     p.sensitivity = [j[@"sensitivity"] doubleValue] ?: 1.0;
     p.fpsKey = [j[@"fpsKey"] integerValue];
-    p.jitter = [j[@"jitter"] boolValue];
     return p;
 }
 
@@ -124,21 +189,38 @@ static void ff_resolve(void) {
     p.markers = [NSMutableArray array];
     p.sensitivity = 1.0;
     p.fpsKey = 0x06;
-    p.jitter = YES;
-    void (^add)(FFMarkerType, NSInteger, NSString *, CGFloat, CGFloat, CGFloat) =
-    ^(FFMarkerType t, NSInteger k, NSString *l, CGFloat x, CGFloat y, CGFloat r) {
+
+    FFMarker *stick = [FFMarker new];
+    stick.type = FFMarkerTypeStick4;
+    stick.label = @"ANALÓGICO";
+    stick.x = 0.106; stick.y = 0.797; stick.radius = 0.115;
+    [p.markers addObject:stick];
+
+    FFMarker *aim = [FFMarker new];
+    aim.type = FFMarkerTypeAim;
+    aim.label = @"MIRAR";
+    aim.key = -2;
+    aim.locked = YES;
+    aim.x = 0.812; aim.y = 0.800; aim.radius = 0.055;
+    [p.markers addObject:aim];
+
+    FFMarker *fps = [FFMarker new];
+    fps.type = FFMarkerTypeFPS;
+    fps.label = @"FPS";
+    fps.x = 0.500; fps.y = 0.480; fps.radius = 0.360;
+    [p.markers addObject:fps];
+
+    void (^add)(NSInteger, NSString *, CGFloat, CGFloat, CGFloat) =
+    ^(NSInteger k, NSString *l, CGFloat x, CGFloat y, CGFloat r) {
         FFMarker *m = [FFMarker new];
-        m.type = t; m.key = k; m.label = l; m.x = x; m.y = y; m.radius = r;
+        m.type = FFMarkerTypeTap;
+        m.key = k; m.label = l; m.x = x; m.y = y; m.radius = r;
         [p.markers addObject:m];
     };
-    add(FFMarkerTypeJoystick, 0x1A, @"ANDAR",  0.106, 0.797, 0.115);
-    add(FFMarkerTypeHold,    -1,   @"ATIRAR", 0.882, 0.724, 0.070);
-    add(FFMarkerTypeTap,     0x14, @"MIRA",   0.812, 0.800, 0.055);
-    add(FFMarkerTypeTap,     0x2C, @"PULO",   0.945, 0.640, 0.050);
-    add(FFMarkerTypeTap,     0x1B, @"AGACHAR",0.945, 0.760, 0.050);
-    add(FFMarkerTypeTap,     0x0D, @"RECARREGAR", 0.760, 0.660, 0.050);
-    add(FFMarkerTypeTap,     0x08, @"MAPA",   0.900, 0.130, 0.040);
-    add(FFMarkerTypeFPS,     0,    @"FPS",    0.500, 0.480, 0.360);
+    add(0x2C, @"PULO",       0.945, 0.640, 0.050);
+    add(0x1B, @"AGACHAR",    0.945, 0.760, 0.050);
+    add(0x0D, @"RECARREGAR", 0.760, 0.660, 0.050);
+    add(0x08, @"MAPA",       0.900, 0.130, 0.040);
     return p;
 }
 
@@ -146,7 +228,7 @@ static void ff_resolve(void) {
     NSMutableArray *arr = [NSMutableArray array];
     for (FFMarker *m in self.markers) [arr addObject:[m dict]];
     NSDictionary *j = @{ @"markers": arr, @"sensitivity": @(self.sensitivity),
-                         @"fpsKey": @(self.fpsKey), @"jitter": @(self.jitter) };
+                         @"fpsKey": @(self.fpsKey) };
     [[NSJSONSerialization dataWithJSONObject:j options:0 error:nil] writeToFile:[FFProfile path] atomically:YES];
 }
 @end
@@ -165,10 +247,10 @@ static void ff_resolve(void) {
 
 @implementation FFHumanizer
 + (CGPoint)jitter:(CGPoint)p {
-    return CGPointMake(p.x + (CGFloat)random() / RAND_MAX - 0.5,
-                       p.y + (CGFloat)random() / RAND_MAX - 0.5);
+    return CGPointMake(p.x + (CGFloat)random() / RAND_MAX - 0.6,
+                       p.y + (CGFloat)random() / RAND_MAX - 0.6);
 }
-+ (CGFloat)pressure { return 0.85f + 0.15f * ((CGFloat)random() / RAND_MAX); }
++ (CGFloat)pressure { return 0.72f + 0.28f * ((CGFloat)random() / RAND_MAX); }
 @end
 
 #pragma mark - TouchInjector
@@ -191,17 +273,24 @@ static void ff_resolve(void) {
         _live = [NSMutableDictionary dictionary];
         _lock = [NSLock new];
         ff_resolve();
+        ff_real_sender();
         if (pCreate) {
             _client = pCreate(kCFAllocatorDefault, kIOHIDEventSystemClientTypeMonitor, NULL);
             if (_client && pSchedule)
                 pSchedule(_client, CFRunLoopGetMain(), kCFRunLoopDefaultMode);
         }
-        FFLog(@"injector client=%p finger=%p", _client, pFinger);
+        FFLog(@"injector client=%p sender=0x%llx", _client, gRealSenderID);
     }
     return self;
 }
 
 - (BOOL)ready { return _client != NULL && pFinger != NULL && pDispatch != NULL; }
+- (uint64_t)senderID { return gRealSenderID; }
+
+- (uint64_t)senderFor:(int)fid {
+    if (gRealSenderID) return gRealSenderID;
+    return 0x0000000C00000000ULL | 0x80000000ULL | (uint64_t)fid;
+}
 
 - (IOHIDEventRef)fingerWithID:(int)fid point:(CGPoint)p mask:(uint32_t)mask down:(BOOL)down {
     if (!pFinger) return NULL;
@@ -210,7 +299,11 @@ static void ff_resolve(void) {
         n.x, n.y, 0, [FFHumanizer pressure], 0, down, true, 0);
     if (!f) return NULL;
     if (pSetInt) pSetInt(f, kIOHIDEventFieldDigitizerIsDisplayIntegrated, 1);
-    if (pSetSender) pSetSender(f, 0x0000000C00000000ULL | 0x80000000ULL | (uint64_t)fid);
+    if (pSetFloat) {
+        pSetFloat(f, kIOHIDEventFieldDigitizerMajorRadius, 0.05);
+        pSetFloat(f, kIOHIDEventFieldDigitizerMinorRadius, 0.05);
+    }
+    if (pSetSender) pSetSender(f, [self senderFor:fid]);
     return f;
 }
 
@@ -257,7 +350,7 @@ static void ff_resolve(void) {
         [_live removeObjectForKey:k];
     }
 
-    if (pSetSender) pSetSender(col, 0x0000000C00000000ULL | 0x80000000ULL);
+    if (pSetSender) pSetSender(col, [self senderFor:0]);
     pDispatch(_client, col);
     [_lock unlock];
 }
@@ -367,6 +460,9 @@ static void ff_resolve(void) {
     NSTimer *_timer;
     NSLock *_lock;
     BOOL _running;
+    BOOL _capturing;
+    FFMarkerType _captureType;
+    NSInteger _captureStep;
 }
 
 + (instancetype)shared {
@@ -387,7 +483,6 @@ static void ff_resolve(void) {
         m.onMouseMove = ^(CGFloat dx, CGFloat dy) { [w moved:dx :dy]; };
         m.onMouseButton = ^(NSInteger b, BOOL p) { [w button:b pressed:p]; };
         m.onKey = ^(NSInteger k, BOOL p) { [w key:k pressed:p]; };
-        FFLog(@"mappingEngine ok");
     }
     return self;
 }
@@ -395,6 +490,9 @@ static void ff_resolve(void) {
 - (CGPoint)cursor { return _cursor; }
 - (BOOL)fpsMode { return _fps; }
 - (BOOL)running { return _running; }
+- (BOOL)capturing { return _capturing; }
+- (FFMarkerType)capturingType { return _captureType; }
+- (NSInteger)capturingStep { return _captureStep; }
 
 - (void)start {
     if (_running) return;
@@ -406,9 +504,25 @@ static void ff_resolve(void) {
 
 - (void)stop {
     _running = NO;
+    _capturing = NO;
     [_timer invalidate]; _timer = nil;
     [[FFTouchInjector shared] releaseAll];
     [_keys removeAllObjects]; [_buttons removeAllObjects]; _fps = NO;
+}
+
+- (void)beginCaptureFor:(FFMarkerType)type {
+    [_lock lock];
+    _capturing = YES;
+    _captureType = type;
+    _captureStep = 0;
+    [_lock unlock];
+    FFLog(@"captura iniciada tipo %ld", (long)type);
+}
+
+- (void)cancelCapture {
+    [_lock lock];
+    _capturing = NO;
+    [_lock unlock];
 }
 
 - (void)tick {
@@ -424,54 +538,64 @@ static void ff_resolve(void) {
     NSMutableDictionary *out = [NSMutableDictionary dictionary];
     FFProfile *p = [FFProfile shared];
     CGSize s = [FFDevice size];
-
-    CGFloat vx = 0, vy = 0;
-    if ([_keys containsObject:@(0x1A)]) vx -= 1;
-    if ([_keys containsObject:@(0x07)]) vx += 1;
-    if ([_keys containsObject:@(0x16)]) vy -= 1;
-    if ([_keys containsObject:@(0x14)]) vy += 1;
-
-    if (vx || vy) {
-        for (FFMarker *m in p.markers) {
-            if (m.type != FFMarkerTypeJoystick) continue;
-            CGFloat len = hypot(vx, vy);
-            CGFloat r = m.radius * s.width;
-            CGPoint c = [m center];
-            out[@1] = [NSValue valueWithCGPoint:
-                       CGPointMake(c.x + vx / len * r, c.y + vy / len * r)];
-            break;
-        }
-    }
-
-    for (FFMarker *m in p.markers) {
-        if (m.type == FFMarkerTypeHold && [_buttons containsObject:@(m.key)]) {
-            out[@2] = [NSValue valueWithCGPoint:[m center]];
-        }
-    }
-
     NSInteger idx = 0;
+
     for (FFMarker *m in p.markers) {
-        if (m.type == FFMarkerTypeTap && [_keys containsObject:@(m.key)]) {
-            out[@(10 + idx)] = [NSValue valueWithCGPoint:[m center]];
-        }
         idx++;
+        switch (m.type) {
+            case FFMarkerTypeStick4: {
+                CGFloat vx = 0, vy = 0;
+                NSArray *sl = m.slots;
+                if (sl.count == 4) {
+                    if ([_keys containsObject:sl[0]]) vy -= 1;
+                    if ([_keys containsObject:sl[1]]) vy += 1;
+                    if ([_keys containsObject:sl[2]]) vx -= 1;
+                    if ([_keys containsObject:sl[3]]) vx += 1;
+                }
+                if (vx || vy) {
+                    CGFloat len = hypot(vx, vy);
+                    CGFloat r = m.radius * s.width;
+                    CGPoint c = [m center];
+                    out[@(100 + idx)] = [NSValue valueWithCGPoint:
+                        CGPointMake(c.x + vx / len * r, c.y + vy / len * r)];
+                }
+                break;
+            }
+            case FFMarkerTypeHold:
+                if ([_keys containsObject:@(m.key)] || [_buttons containsObject:@(m.key)])
+                    out[@(200 + idx)] = [NSValue valueWithCGPoint:[m center]];
+                break;
+            case FFMarkerTypeAim:
+                if ([_buttons containsObject:@(-2)])
+                    out[@(300 + idx)] = [NSValue valueWithCGPoint:[m center]];
+                break;
+            case FFMarkerTypeTap:
+                if ([_keys containsObject:@(m.key)])
+                    out[@(400 + idx)] = [NSValue valueWithCGPoint:[m center]];
+                break;
+            case FFMarkerTypeFPS:
+                if (_fps) {
+                    CGFloat r = m.radius * s.width;
+                    CGPoint c = [m center];
+                    if (hypot(_fpsAccum.x, _fpsAccum.y) > r) _fpsAccum = CGPointZero;
+                    out[@(500 + idx)] = [NSValue valueWithCGPoint:
+                        CGPointMake(c.x + _fpsAccum.x, c.y + _fpsAccum.y)];
+                }
+                break;
+        }
     }
 
-    if (_fps) {
-        for (FFMarker *m in p.markers) {
-            if (m.type != FFMarkerTypeFPS) continue;
-            CGFloat r = m.radius * s.width;
-            CGPoint c = [m center];
-            if (hypot(_fpsAccum.x, _fpsAccum.y) > r) _fpsAccum = CGPointZero;
-            out[@3] = [NSValue valueWithCGPoint:
-                       CGPointMake(c.x + _fpsAccum.x, c.y + _fpsAccum.y)];
-            break;
-        }
-    } else if ([_buttons containsObject:@(-1)]) {
+    if (!_fps && [_buttons containsObject:@(-1)])
         out[@9] = [NSValue valueWithCGPoint:[FFHumanizer jitter:_cursor]];
-    }
 
     return out;
+}
+
+- (NSInteger)chipAt:(CGPoint)p {
+    for (NSUInteger i = 0; i < FFChipCount(); i++) {
+        if (CGRectContainsPoint(CGRectInset(FFChipRect(i), -2, -2), p)) return (NSInteger)i;
+    }
+    return -1;
 }
 
 - (void)moved:(CGFloat)dx :(CGFloat)dy {
@@ -490,12 +614,73 @@ static void ff_resolve(void) {
 
 - (void)button:(NSInteger)b pressed:(BOOL)pressed {
     [_lock lock];
+    if (pressed && b == -1 && !_fps && !_capturing) {
+        NSInteger chip = [self chipAt:_cursor];
+        if (chip >= 0) {
+            [_lock unlock];
+            if (self.onChip) self.onChip(chip);
+            return;
+        }
+    }
     if (pressed) [_buttons addObject:@(b)]; else [_buttons removeObject:@(b)];
     [_lock unlock];
 }
 
+- (void)bindKey:(NSInteger)k {
+    FFProfile *p = [FFProfile shared];
+
+    if (_captureType == FFMarkerTypeStick4) {
+        FFMarker *target = nil;
+        for (FFMarker *m in p.markers) if (m.type == FFMarkerTypeStick4) { target = m; break; }
+        if (!target) {
+            target = [FFMarker new];
+            target.type = FFMarkerTypeStick4;
+            target.label = @"ANALÓGICO";
+            target.x = 0.106; target.y = 0.797; target.radius = 0.115;
+            [p.markers addObject:target];
+        }
+        NSMutableArray *sl = [NSMutableArray arrayWithArray:target.slots ?: @[@0, @0, @0, @0]];
+        while (sl.count < 4) [sl addObject:@0];
+        if (_captureStep < 4) sl[_captureStep] = @(k);
+        target.slots = sl;
+        _captureStep++;
+        if (_captureStep < 4) {
+            [p save];
+            return;
+        }
+        _capturing = NO;
+        [p save];
+        return;
+    }
+
+    if (_captureType == FFMarkerTypeFPS) {
+        p.fpsKey = k;
+        [p save];
+        _capturing = NO;
+        return;
+    }
+
+    FFMarker *target = nil;
+    for (FFMarker *m in p.markers) if (m.type == _captureType && !m.locked) { target = m; break; }
+    if (!target) {
+        target = [FFMarker new];
+        target.type = _captureType;
+        target.label = [FFMarker titleForType:_captureType];
+        target.x = 0.5; target.y = 0.5;
+        [p.markers addObject:target];
+    }
+    target.key = k;
+    [p save];
+    _capturing = NO;
+}
+
 - (void)key:(NSInteger)k pressed:(BOOL)pressed {
     [_lock lock];
+    if (pressed && _capturing) {
+        [self bindKey:k];
+        [_lock unlock];
+        return;
+    }
     if (k == [FFProfile shared].fpsKey && pressed) {
         _fps = !_fps;
         _fpsAccum = CGPointZero;
