@@ -1,0 +1,39 @@
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  tipa:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Dependências
+        run: sudo apt-get update && sudo apt-get install -y git make curl xz-utils
+
+      - name: Theos + SDK
+        run: |
+          git clone --recursive https://github.com/theos/theos.git "$HOME/theos"
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/theos/sdks "$HOME/sdks"
+          cd "$HOME/sdks" && git sparse-checkout set iPhoneOS16.5.sdk
+          mkdir -p "$HOME/theos/sdks"
+          cp -R "$HOME/sdks/iPhoneOS16.5.sdk" "$HOME/theos/sdks/"
+          echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
+
+      - name: ldid
+        run: |
+          curl -L -o /tmp/ldid https://github.com/ProcursusTeam/ldid/releases/latest/download/ldid_linux_x86_64
+          sudo install -m 755 /tmp/ldid /usr/local/bin/ldid
+
+      - name: Build
+        run: make
+
+      - name: Empacotar
+        run: |
+          mkdir -p Payload
+          cp -R .theos/obj/arm64/FFExternal.app Payload/
+          ldid -Sentitlements.plist Payload/FFExternal.app/FFExternal
+          zip -qry FFExternal.tipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FFExternal-tipa
+          path: FFExternal.tipa
