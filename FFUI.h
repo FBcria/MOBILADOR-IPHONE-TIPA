@@ -1,8 +1,5 @@
 #import <UIKit/UIKit.h>
 
-@interface FFUIButton : UIButton
-@end
-
 @interface FFPanel : UIView
 @property (nonatomic, strong) UIView *content;
 @property (nonatomic, strong) UILabel *clock;
