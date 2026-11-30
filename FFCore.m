@@ -1,8 +1,11 @@
 #import "FFCore.h"
+#import "FFLog.h"
 #import <QuartzCore/QuartzCore.h>
 #import <GameController/GCMouse.h>
 #import <GameController/GCKeyboard.h>
+#import <sys/sysctl.h>
 #import <dlfcn.h>
+#import <objc/message.h>
 
 static inline uint64_t ff_now(void) {
     return (uint64_t)(CACurrentMediaTime() * 1000000000.0);
@@ -37,16 +40,16 @@ static PFNSBSLaunch   pSBSLaunch;
 static void ff_resolve(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        pCreate      = (PFNCreate)dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientCreateWithType");
-        pDispatch    = (PFNDispatch)dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientDispatchEvent");
-        pSchedule    = (PFNSchedule)dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientScheduleWithRunLoop");
-        pCollection  = (PFNCollection)dlsym(RTLD_DEFAULT, "IOHIDEventCreateDigitizerEvent");
-        pFinger      = (PFNFinger)dlsym(RTLD_DEFAULT, "IOHIDEventCreateDigitizerFingerEvent");
-        pAppend      = (PFNAppend)dlsym(RTLD_DEFAULT, "IOHIDEventAppendEvent");
-        pSetInt      = (PFNSetInt)dlsym(RTLD_DEFAULT, "IOHIDEventSetIntegerValue");
-        pSetSender   = (PFNSetSender)dlsym(RTLD_DEFAULT, "IOHIDEventSetSenderID");
+        pCreate       = (PFNCreate)dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientCreateWithType");
+        pDispatch     = (PFNDispatch)dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientDispatchEvent");
+        pSchedule     = (PFNSchedule)dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientScheduleWithRunLoop");
+        pCollection   = (PFNCollection)dlsym(RTLD_DEFAULT, "IOHIDEventCreateDigitizerEvent");
+        pFinger       = (PFNFinger)dlsym(RTLD_DEFAULT, "IOHIDEventCreateDigitizerFingerEvent");
+        pAppend       = (PFNAppend)dlsym(RTLD_DEFAULT, "IOHIDEventAppendEvent");
+        pSetInt       = (PFNSetInt)dlsym(RTLD_DEFAULT, "IOHIDEventSetIntegerValue");
+        pSetSender    = (PFNSetSender)dlsym(RTLD_DEFAULT, "IOHIDEventSetSenderID");
         pSBSProcessID = (PFNSBSPid)dlsym(RTLD_DEFAULT, "SBSProcessIDForDisplayIdentifier");
-        pSBSLaunch   = (PFNSBSLaunch)dlsym(RTLD_DEFAULT, "SBSLaunchApplicationWithIdentifier");
+        pSBSLaunch    = (PFNSBSLaunch)dlsym(RTLD_DEFAULT, "SBSLaunchApplicationWithIdentifier");
     });
 }
 
@@ -193,6 +196,7 @@ static void ff_resolve(void) {
             if (_client && pSchedule)
                 pSchedule(_client, CFRunLoopGetMain(), kCFRunLoopDefaultMode);
         }
+        FFLog(@"injector client=%p finger=%p", _client, pFinger);
     }
     return self;
 }
@@ -284,19 +288,29 @@ static void ff_resolve(void) {
 
 - (instancetype)init {
     if ((self = [super init])) {
-        NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
-        [nc addObserver:self selector:@selector(mouseConnected:)
-                   name:GCMouseDidConnectNotification object:nil];
-        [nc addObserver:self selector:@selector(mouseDisconnected:)
-                   name:GCMouseDidDisconnectNotification object:nil];
-        [nc addObserver:self selector:@selector(keyboardConnected:)
-                   name:GCKeyboardDidConnectNotification object:nil];
+        @try {
+            NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+            [nc addObserver:self selector:@selector(mouseConnected:)
+                       name:GCMouseDidConnectNotification object:nil];
+            [nc addObserver:self selector:@selector(mouseDisconnected:)
+                       name:GCMouseDidDisconnectNotification object:nil];
+            [nc addObserver:self selector:@selector(keyboardConnected:)
+                       name:GCKeyboardDidConnectNotification object:nil];
 
-        for (GCMouse *m in [GCMouse mice]) [self attachMouse:m];
-        GCMouse *cur = [GCMouse current];
-        if (cur) [self attachMouse:cur];
-        GCKeyboard *k = [GCKeyboard coalescedKeyboard];
-        if (k) [self attachKeyboard:k];
+            for (GCMouse *m in [GCMouse mice]) [self attachMouse:m];
+            GCMouse *cur = [GCMouse current];
+            if (cur) [self attachMouse:cur];
+            GCKeyboard *k = [GCKeyboard coalescedKeyboard];
+            if (k) [self attachKeyboard:k];
+            FFLog(@"inputMonitor ok");
+        } @catch (NSException *e) {
+            FFLog(@"EXC inputMonitor: %@", e.reason);
+        }
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            @try {
+                [GCController startWirelessControllerDiscoveryWithCompletionHandler:nil];
+            } @catch (NSException *e) {}
+        });
     }
     return self;
 }
@@ -373,6 +387,7 @@ static void ff_resolve(void) {
         m.onMouseMove = ^(CGFloat dx, CGFloat dy) { [w moved:dx :dy]; };
         m.onMouseButton = ^(NSInteger b, BOOL p) { [w button:b pressed:p]; };
         m.onKey = ^(NSInteger k, BOOL p) { [w key:k pressed:p]; };
+        FFLog(@"mappingEngine ok");
     }
     return self;
 }
@@ -513,14 +528,59 @@ static void ff_resolve(void) {
 #pragma mark - Launcher
 
 @implementation FFLauncher
+
 + (BOOL)isRunning {
-    ff_resolve();
-    if (!pSBSProcessID) return NO;
-    return pSBSProcessID(CFSTR("com.dts.freefireth")) > 0;
+    static BOOL cached = NO;
+    static CFTimeInterval stamp = 0;
+
+    CFTimeInterval now = CACurrentMediaTime();
+    if (stamp > 0 && now - stamp < 1.0) return cached;
+
+    BOOL found = NO;
+    int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0 };
+    size_t size = 0;
+
+    if (sysctl(mib, 4, NULL, &size, NULL, 0) == 0 && size > 0) {
+        struct kinfo_proc *procs = malloc(size);
+        if (procs) {
+            if (sysctl(mib, 4, procs, &size, NULL, 0) == 0) {
+                size_t count = size / sizeof(struct kinfo_proc);
+                for (size_t i = 0; i < count; i++) {
+                    const char *name = procs[i].kp_proc.p_comm;
+                    if (name && strcmp(name, "FreeFire") == 0) { found = YES; break; }
+                }
+            }
+            free(procs);
+        }
+    }
+
+    cached = found;
+    stamp = now;
+    return found;
 }
+
 + (void)launch {
+    FFLog(@"launch pedido");
     ff_resolve();
-    if (pSBSLaunch && pSBSLaunch(CFSTR("com.dts.freefireth"), false) == 0) return;
+    if (pSBSLaunch && pSBSLaunch(CFSTR("com.dts.freefireth"), false) == 0) {
+        FFLog(@"launch via SBS");
+        return;
+    }
+    @try {
+        Class wsCls = NSClassFromString(@"LSApplicationWorkspace");
+        if (wsCls) {
+            id ws = ((id (*)(id, SEL))objc_msgSend)(wsCls, @selector(defaultWorkspace));
+            if (ws) {
+                ((void (*)(id, SEL, id))objc_msgSend)(ws,
+                    @selector(openApplicationWithBundleID:), @"com.dts.freefireth");
+                FFLog(@"launch via workspace");
+                return;
+            }
+        }
+    } @catch (NSException *e) {
+        FFLog(@"EXC launch: %@", e.reason);
+    }
+    FFLog(@"launch via URL");
     [[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"freefire://"]
                                        options:@{} completionHandler:nil];
 }
