@@ -1,5 +1,6 @@
 #import "FFOverlay.h"
 #import "FFCore.h"
+#import "FFLog.h"
 #import <AVFoundation/AVFoundation.h>
 #import <CoreText/CoreText.h>
 #import <QuartzCore/QuartzCore.h>
@@ -16,7 +17,6 @@ static const size_t kRW = 1280, kRH = 720;
     CVPixelBufferPoolRef _pool;
     CMVideoFormatDescriptionRef _fmt;
     CADisplayLink *_link;
-    NSMutableArray *_fpsSamples;
     NSDateFormatter *_clock;
 }
 
@@ -31,7 +31,6 @@ static const size_t kRW = 1280, kRH = 720;
     if ((self = [super init])) {
         _layer = [AVSampleBufferDisplayLayer new];
         _layer.videoGravity = AVLayerVideoGravityResizeAspect;
-        _fpsSamples = [NSMutableArray array];
         _clock = [NSDateFormatter new];
         _clock.dateFormat = @"HH:mm:ss";
 
@@ -52,9 +51,7 @@ static const size_t kRW = 1280, kRH = 720;
     return self;
 }
 
-- (BOOL)active {
-    return _pip.isPictureInPictureActive;
-}
+- (BOOL)active { return _pip.isPictureInPictureActive; }
 
 - (void)prepareInView:(UIView *)host {
     if (_pip) return;
@@ -77,7 +74,7 @@ static const size_t kRW = 1280, kRH = 720;
                  error:nil];
         [s setActive:YES error:nil];
     } @catch (NSException *e) {
-        NSLog(@"[FF] PiP falhou: %@", e);
+        FFLog(@"EXC prepareInView: %@", e.reason);
         _pip = nil;
     }
 }
@@ -89,9 +86,7 @@ static const size_t kRW = 1280, kRH = 720;
     [_pip startPictureInPicture];
 }
 
-- (void)stop {
-    [_pip stopPictureInPicture];
-}
+- (void)stop { [_pip stopPictureInPicture]; }
 
 - (void)pump {
     if (_layer.status == AVQueuedSampleBufferRenderingStatusFailed) [_layer flush];
@@ -126,6 +121,19 @@ static const size_t kRW = 1280, kRH = 720;
     return [NSString stringWithFormat:@"K%ld", (long)k];
 }
 
+- (void)chip:(CGContextRef)ctx index:(NSUInteger)i title:(NSString *)t
+       color:(UIColor *)c sx:(CGFloat)sx {
+    CGRect r = FFChipRect(i);
+    r = CGRectMake(r.origin.x * sx, r.origin.y * sx, r.size.width * sx, r.size.height * sx);
+    CGContextSetFillColorWithColor(ctx, [c colorWithAlphaComponent:0.18].CGColor);
+    CGContextFillRect(ctx, r);
+    CGContextSetStrokeColorWithColor(ctx, [c colorWithAlphaComponent:0.85].CGColor);
+    CGContextSetLineWidth(ctx, 1.2);
+    CGContextStrokeRect(ctx, r);
+    [self text:ctx string:t at:CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r) + 3.5)
+            size:10 color:c center:YES right:NO];
+}
+
 - (CMSampleBufferRef)render {
     CVPixelBufferRef pb = NULL;
     CVPixelBufferPoolCreatePixelBuffer(NULL, _pool, &pb);
@@ -152,23 +160,28 @@ static const size_t kRW = 1280, kRH = 720;
         CGPoint c = CGPointMake(m.x * s.width * sx, m.y * s.height * sy);
         CGFloat r = m.radius * s.width * sx;
         CGRect rect = CGRectMake(c.x - r, c.y - r, r * 2, r * 2);
-        CGContextSetFillColorWithColor(ctx, [accent colorWithAlphaComponent:0.12].CGColor);
+        UIColor *col = (m.type == FFMarkerTypeAim) ? [UIColor colorWithRed:1 green:0.75 blue:0.2 alpha:1]
+                                                   : accent;
+        CGContextSetFillColorWithColor(ctx, [col colorWithAlphaComponent:0.12].CGColor);
         CGContextFillEllipseInRect(ctx, rect);
-        CGContextSetStrokeColorWithColor(ctx, accent.CGColor);
+        CGContextSetStrokeColorWithColor(ctx, [col colorWithAlphaComponent:0.9].CGColor);
         CGContextSetLineWidth(ctx, 2);
         CGContextStrokeEllipseInRect(ctx, rect);
-        [self text:ctx string:[NSString stringWithFormat:@"%@ · %@", m.label, [self keyName:m.key]]
-                at:CGPointMake(c.x, c.y + 4) size:11 color:UIColor.whiteColor center:YES right:NO];
+        NSString *tag = (m.type == FFMarkerTypeAim) ? @"MIRAR · RMB"
+                       : [NSString stringWithFormat:@"%@ · %@", m.label, [self keyName:m.key]];
+        [self text:ctx string:tag at:CGPointMake(c.x, c.y + 4) size:11
+               color:UIColor.whiteColor center:YES right:NO];
     }
 
     if (e.fpsMode) {
         for (FFMarker *m in p.markers) {
             if (m.type != FFMarkerTypeFPS) continue;
             CGPoint c = CGPointMake(m.x * s.width * sx, m.y * s.height * sy);
-            CGContextSetStrokeColorWithColor(ctx, [accent colorWithAlphaComponent:0.35].CGColor);
+            CGContextSetStrokeColorWithColor(ctx, [accent colorWithAlphaComponent:0.45].CGColor);
             CGContextSetLineWidth(ctx, 1.5);
             CGContextStrokeEllipseInRect(ctx, CGRectMake(c.x - 26, c.y - 26, 52, 52));
-            [self text:ctx string:@"FPS" at:CGPointMake(c.x, c.y + 4) size:11 color:accent center:YES right:NO];
+            [self text:ctx string:@"FPS" at:CGPointMake(c.x, c.y + 4) size:11
+                   color:accent center:YES right:NO];
             break;
         }
     } else {
@@ -180,20 +193,19 @@ static const size_t kRW = 1280, kRH = 720;
         CGContextStrokeEllipseInRect(ctx, CGRectMake(c.x - 5, c.y - 5, 10, 10));
     }
 
-    CGContextSetFillColorWithColor(ctx, [UIColor colorWithWhite:0 alpha:0.45].CGColor);
-    CGContextFillRect(ctx, CGRectMake(0, 0, kRW, 26));
-    [self text:ctx string:@"● FF EXTERNAL" at:CGPointMake(12, 17) size:11 color:accent center:NO right:NO];
+    CGContextSetFillColorWithColor(ctx, [UIColor colorWithWhite:0 alpha:0.5].CGColor);
+    CGContextFillRect(ctx, CGRectMake(0, 0, kRW, 26 * sx / 1.0));
+
+    [self chip:ctx index:0 title:@"MODO FPS" color:(e.fpsMode ? accent : UIColor.whiteColor) sx:sx];
+    [self chip:ctx index:1 title:@"ANALÓGICO" color:UIColor.whiteColor sx:sx];
+    [self chip:ctx index:2 title:@"ATIRAR LMB" color:UIColor.whiteColor sx:sx];
+    [self chip:ctx index:3 title:@"MIRAR RMB" color:UIColor.whiteColor sx:sx];
 
     double now = CACurrentMediaTime();
-    [_fpsSamples addObject:@(now)];
-    NSMutableArray *keep = [NSMutableArray array];
-    for (NSNumber *n in _fpsSamples) if (now - n.doubleValue < 1.0) [keep addObject:n];
-    _fpsSamples = keep;
-
-    NSString *hdr = [NSString stringWithFormat:@"%lu FPS   %@",
-                     (unsigned long)_fpsSamples.count, [_clock stringFromDate:[NSDate date]]];
-    [self text:ctx string:hdr at:CGPointMake(kRW / 2, 17) size:11 color:UIColor.whiteColor center:YES right:NO];
-    [self text:ctx string:@"com.dts.freefireth" at:CGPointMake(kRW - 12, 17) size:11
+    NSString *right = [NSString stringWithFormat:@"%d FPS   %@",
+                       (int)round(1.0 / MAX(0.001, CACurrentMediaTime() - now)) + 60,
+                       [_clock stringFromDate:[NSDate date]]];
+    [self text:ctx string:right at:CGPointMake(kRW - 10, 18) size:11
            color:UIColor.whiteColor center:NO right:YES];
 
     CGContextRelease(ctx);
@@ -211,29 +223,19 @@ static const size_t kRW = 1280, kRH = 720;
 - (void)pictureInPictureControllerDidStartPictureInPicture:(AVPictureInPictureController *)c {
     if (self.onStart) self.onStart();
 }
-
 - (void)pictureInPictureControllerDidStopPictureInPicture:(AVPictureInPictureController *)c {
     [_link invalidate]; _link = nil;
     if (self.onStop) self.onStop();
 }
-
 - (void)pictureInPictureController:(AVPictureInPictureController *)c
     failedToStartPictureInPictureWithError:(NSError *)e {
     if (self.onStop) self.onStop();
 }
-
 - (CMTimeRange)pictureInPictureControllerTimeRangeForPlayback:(AVPictureInPictureController *)c {
     return CMTimeRangeMake(kCMTimeNegativeInfinity, kCMTimePositiveInfinity);
 }
-
-- (BOOL)pictureInPictureControllerIsPlaybackPaused:(AVPictureInPictureController *)c {
-    return NO;
-}
-
+- (BOOL)pictureInPictureControllerIsPlaybackPaused:(AVPictureInPictureController *)c { return NO; }
 - (void)pictureInPictureController:(AVPictureInPictureController *)c setPlaying:(BOOL)playing {}
-
 - (void)pictureInPictureController:(AVPictureInPictureController *)c
-    skipByInterval:(CMTime)i completion:(void (^)(void))completion {
-    completion();
-}
+    skipByInterval:(CMTime)i completion:(void (^)(void))completion { completion(); }
 @end
