@@ -17,11 +17,13 @@ static const size_t kRW = 1280, kRH = 720;
     CMVideoFormatDescriptionRef _fmt;
     CADisplayLink *_link;
     NSMutableArray *_fpsSamples;
+    NSDateFormatter *_clock;
 }
 
 + (instancetype)shared {
-    static FFOverlay *s; static dispatch_once_t o;
-    dispatch_once(&o, ^{ s = [FFOverlay new]; });
+    static FFOverlay *s;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ s = [FFOverlay new]; });
     return s;
 }
 
@@ -30,6 +32,8 @@ static const size_t kRW = 1280, kRH = 720;
         _layer = [AVSampleBufferDisplayLayer new];
         _layer.videoGravity = AVLayerVideoGravityResizeAspect;
         _fpsSamples = [NSMutableArray array];
+        _clock = [NSDateFormatter new];
+        _clock.dateFormat = @"HH:mm:ss";
 
         NSDictionary *attrs = @{
             (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
@@ -93,13 +97,13 @@ static const size_t kRW = 1280, kRH = 720;
     CTFontRef font = CTFontCreateWithName(CFSTR("Helvetica-Bold"), size, NULL);
     NSAttributedString *as = [[NSAttributedString alloc] initWithString:str attributes:@{
         (id)kCTFontAttributeName: (__bridge id)font,
-        (id)kCTForegroundColorAttributeName: color.CGColor }];
+        (id)kCTForegroundColorAttributeName: (__bridge id)color.CGColor }];
     CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)as);
     CGRect b = CTLineGetBoundsWithOptions(line, kCTLineBoundsUseOpticalBounds);
     CGFloat x = p.x;
     if (center) x -= b.size.width / 2;
     if (right) x -= b.size.width;
-    ctx.textPosition = CGPointMake(x, p.y);
+    CGContextSetTextPosition(ctx, x, p.y);
     CTLineDraw(line, ctx);
     CFRelease(line);
     CFRelease(font);
@@ -167,18 +171,18 @@ static const size_t kRW = 1280, kRH = 720;
         CGContextStrokeEllipseInRect(ctx, CGRectMake(c.x - 5, c.y - 5, 10, 10));
     }
 
-    // Barra superior
     CGContextSetFillColorWithColor(ctx, [UIColor colorWithWhite:0 alpha:0.45].CGColor);
     CGContextFillRect(ctx, CGRectMake(0, 0, kRW, 26));
     [self text:ctx string:@"● FF EXTERNAL" at:CGPointMake(12, 17) size:11 color:accent center:NO right:NO];
-    [_fpsSamples addObject:@(CACurrentMediaTime())];
-    [_fpsSamples filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSNumber *n, id b) {
-        return CACurrentMediaTime() - n.doubleValue < 1.0;
-    }]];
-    NSDateFormatter *df = [NSDateFormatter new];
-    df.dateFormat = @"HH:mm:ss";
+
+    double now = CACurrentMediaTime();
+    [_fpsSamples addObject:@(now)];
+    NSMutableArray *keep = [NSMutableArray array];
+    for (NSNumber *n in _fpsSamples) if (now - n.doubleValue < 1.0) [keep addObject:n];
+    _fpsSamples = keep;
+
     NSString *hdr = [NSString stringWithFormat:@"%lu FPS   %@",
-                     (unsigned long)_fpsSamples.count, [df stringFromDate:[NSDate date]]];
+                     (unsigned long)_fpsSamples.count, [_clock stringFromDate:[NSDate date]]];
     [self text:ctx string:hdr at:CGPointMake(kRW / 2, 17) size:11 color:UIColor.whiteColor center:YES right:NO];
     [self text:ctx string:@"com.dts.freefireth" at:CGPointMake(kRW - 12, 17) size:11
            color:UIColor.whiteColor center:NO right:YES];
