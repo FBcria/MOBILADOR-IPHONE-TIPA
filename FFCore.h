@@ -12,6 +12,9 @@ typedef NS_ENUM(NSInteger, FFMarkerType) {
 
 CGRect FFChipRect(NSUInteger i);
 NSUInteger FFChipCount(void);
+CGRect FFBallRect(CGPoint center);
+CGRect FFPanelRect(void);
+CGRect FFCloseRect(void);
 
 @interface FFMarker : NSObject
 @property (nonatomic, copy) NSString *uid;
@@ -31,6 +34,9 @@ NSUInteger FFChipCount(void);
 @property (nonatomic, strong) NSMutableArray<FFMarker *> *markers;
 @property (nonatomic) CGFloat sensitivity;
 @property (nonatomic) NSInteger fpsKey;
+@property (nonatomic) CGFloat ballX, ballY;
+@property (nonatomic) BOOL invertX, invertY;
+@property (nonatomic) BOOL panelOpen;
 + (instancetype)shared;
 + (instancetype)makeDefault;
 - (void)save;
@@ -75,6 +81,7 @@ NSUInteger FFChipCount(void);
 - (void)stop;
 - (void)beginCaptureFor:(FFMarkerType)type;
 - (void)cancelCapture;
+- (void)resetCursor;
 @end
 
 @interface FFSystemPointer : NSObject
