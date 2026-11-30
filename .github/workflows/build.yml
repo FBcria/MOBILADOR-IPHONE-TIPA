@@ -8,10 +8,8 @@ jobs:
 
       - name: Dependências
         run: |
-          sudo apt-get update
-          sudo apt-get install -y git make curl xz-utils
-          sudo apt-get install -y libtinfo5 || true
-          sudo apt-get install -y libncurses5 || true
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq git make curl xz-utils dpkg
 
       - name: Theos
         run: |
@@ -20,34 +18,56 @@ jobs:
 
       - name: Toolchain
         run: |
+          set -euxo pipefail
           curl -fL -o /tmp/tc.tar.lzma \
             https://github.com/sbingner/llvm-project/releases/latest/download/linux-ios-arm64e-clang-toolchain.tar.lzma
           mkdir -p /tmp/tc
-          tar -xvf /tmp/tc.tar.lzma -C /tmp/tc
+          tar --lzma -xf /tmp/tc.tar.lzma -C /tmp/tc
+          test -d /tmp/tc/ios-arm64e-clang-toolchain
           mkdir -p "$THEOS/toolchain/linux/iphone"
-          mv /tmp/tc/ios-arm64e-clang-toolchain/* "$THEOS/toolchain/linux/iphone/"
+          cp -R /tmp/tc/ios-arm64e-clang-toolchain/. "$THEOS/toolchain/linux/iphone/"
           chmod +x "$THEOS/toolchain/linux/iphone/bin/"*
-          "$THEOS/toolchain/linux/iphone/bin/clang" --version
+
+      - name: libtinfo5 (dependência do clang)
+        run: |
+          set -euxo pipefail
+          BASE=http://archive.ubuntu.com/ubuntu/pool/universe/n/ncurses
+          mkdir -p /tmp/lib/x
+          for pkg in libtinfo5 libncurses5; do
+            DEB=$(curl -sf "$BASE/" | grep -o "${pkg}_[^\"]*_amd64\.deb" | sort -u | tail -n 1 || true)
+            if [ -n "$DEB" ]; then
+              curl -sf -o "/tmp/lib/$DEB" "$BASE/$DEB"
+              dpkg -x "/tmp/lib/$DEB" /tmp/lib/x || true
+            fi
+          done
+          LIBS=$(find /tmp/lib/x -name "libtinfo.so.5*" -o -name "libncurses.so.5*" | head -n 1 | xargs -r dirname)
+          test -n "$LIBS"
+          echo "LD_LIBRARY_PATH=$LIBS" >> "$GITHUB_ENV"
+          echo "libs em: $LIBS"
+          LD_LIBRARY_PATH="$LIBS" "$THEOS/toolchain/linux/iphone/bin/clang" --version 2>&1 | head -n 3
 
       - name: SDK
         run: |
+          set -euxo pipefail
           git clone --depth 1 --filter=blob:none --sparse https://github.com/theos/sdks "$HOME/sdks"
           cd "$HOME/sdks" && git sparse-checkout set iPhoneOS16.5.sdk
+          test -d "$HOME/sdks/iPhoneOS16.5.sdk"
           mkdir -p "$THEOS/sdks"
           cp -R "$HOME/sdks/iPhoneOS16.5.sdk" "$THEOS/sdks/"
 
       - name: ldid
         run: |
+          set -euxo pipefail
           curl -fL -o /tmp/ldid https://github.com/ProcursusTeam/ldid/releases/latest/download/ldid_linux_x86_64
           sudo install -m 755 /tmp/ldid /usr/local/bin/ldid
 
       - name: Build
-        run: make DEBUG=0
+        run: make DEBUG=0 2>&1 | tail -n 60
 
       - name: Empacotar
         run: |
+          set -euxo pipefail
           APP=$(find .theos/obj -type d -name "FFExternal.app" | head -n 1)
-          echo "app: $APP"
           test -n "$APP"
           mkdir -p Payload
           cp -R "$APP" Payload/
