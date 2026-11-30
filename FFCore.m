@@ -2,9 +2,52 @@
 #import <QuartzCore/QuartzCore.h>
 #import <GameController/GCMouse.h>
 #import <GameController/GCKeyboard.h>
+#import <dlfcn.h>
 
 static inline uint64_t ff_now(void) {
     return (uint64_t)(CACurrentMediaTime() * 1000000000.0);
+}
+
+typedef IOHIDEventSystemClientRef (*PFNCreate)(CFAllocatorRef, int, CFDictionaryRef);
+typedef void (*PFNDispatch)(IOHIDEventSystemClientRef, IOHIDEventRef);
+typedef void (*PFNSchedule)(IOHIDEventSystemClientRef, CFRunLoopRef, CFStringRef);
+typedef IOHIDEventRef (*PFNCollection)(CFAllocatorRef, uint64_t, uint32_t, uint32_t, uint32_t,
+    uint32_t, uint32_t, IOHIDFloat, IOHIDFloat, IOHIDFloat, IOHIDFloat, IOHIDFloat,
+    boolean_t, boolean_t, uint32_t);
+typedef IOHIDEventRef (*PFNFinger)(CFAllocatorRef, uint64_t, uint32_t, uint32_t, uint32_t,
+    uint32_t, IOHIDFloat, IOHIDFloat, IOHIDFloat, IOHIDFloat, IOHIDFloat,
+    boolean_t, boolean_t, uint32_t);
+typedef void (*PFNAppend)(IOHIDEventRef, IOHIDEventRef);
+typedef void (*PFNSetInt)(IOHIDEventRef, IOHIDEventField, int);
+typedef void (*PFNSetSender)(IOHIDEventRef, uint64_t);
+typedef int32_t (*PFNSBSPid)(CFStringRef);
+typedef int32_t (*PFNSBSLaunch)(CFStringRef, Boolean);
+
+static PFNCreate      pCreate;
+static PFNDispatch    pDispatch;
+static PFNSchedule    pSchedule;
+static PFNCollection  pCollection;
+static PFNFinger      pFinger;
+static PFNAppend      pAppend;
+static PFNSetInt      pSetInt;
+static PFNSetSender   pSetSender;
+static PFNSBSPid      pSBSProcessID;
+static PFNSBSLaunch   pSBSLaunch;
+
+static void ff_resolve(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        pCreate      = (PFNCreate)dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientCreateWithType");
+        pDispatch    = (PFNDispatch)dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientDispatchEvent");
+        pSchedule    = (PFNSchedule)dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientScheduleWithRunLoop");
+        pCollection  = (PFNCollection)dlsym(RTLD_DEFAULT, "IOHIDEventCreateDigitizerEvent");
+        pFinger      = (PFNFinger)dlsym(RTLD_DEFAULT, "IOHIDEventCreateDigitizerFingerEvent");
+        pAppend      = (PFNAppend)dlsym(RTLD_DEFAULT, "IOHIDEventAppendEvent");
+        pSetInt      = (PFNSetInt)dlsym(RTLD_DEFAULT, "IOHIDEventSetIntegerValue");
+        pSetSender   = (PFNSetSender)dlsym(RTLD_DEFAULT, "IOHIDEventSetSenderID");
+        pSBSProcessID = (PFNSBSPid)dlsym(RTLD_DEFAULT, "SBSProcessIDForDisplayIdentifier");
+        pSBSLaunch   = (PFNSBSLaunch)dlsym(RTLD_DEFAULT, "SBSLaunchApplicationWithIdentifier");
+    });
 }
 
 #pragma mark - Marker
@@ -144,26 +187,32 @@ static inline uint64_t ff_now(void) {
     if ((self = [super init])) {
         _live = [NSMutableDictionary dictionary];
         _lock = [NSLock new];
-        _client = IOHIDEventSystemClientCreateWithType(kCFAllocatorDefault, kIOHIDEventSystemClientTypeMonitor, NULL);
-        if (_client) IOHIDEventSystemClientScheduleWithRunLoop(_client, CFRunLoopGetMain(), kCFRunLoopDefaultMode);
+        ff_resolve();
+        if (pCreate) {
+            _client = pCreate(kCFAllocatorDefault, kIOHIDEventSystemClientTypeMonitor, NULL);
+            if (_client && pSchedule)
+                pSchedule(_client, CFRunLoopGetMain(), kCFRunLoopDefaultMode);
+        }
     }
     return self;
 }
 
-- (BOOL)ready { return _client != NULL; }
+- (BOOL)ready { return _client != NULL && pFinger != NULL && pDispatch != NULL; }
 
 - (IOHIDEventRef)fingerWithID:(int)fid point:(CGPoint)p mask:(uint32_t)mask down:(BOOL)down {
+    if (!pFinger) return NULL;
     CGPoint n = CGPointMake(p.x * [FFDevice scale], p.y * [FFDevice scale]);
-    IOHIDEventRef f = IOHIDEventCreateDigitizerFingerEvent(kCFAllocatorDefault, ff_now(),
-        fid, fid, mask, 0, n.x, n.y, 0, [FFHumanizer pressure], 0, down, true, 0);
-    IOHIDEventSetIntegerValue(f, kIOHIDEventFieldDigitizerIsDisplayIntegrated, 1);
-    IOHIDEventSetSenderID(f, 0x0000000C00000000ULL | 0x80000000ULL | (uint64_t)fid);
+    IOHIDEventRef f = pFinger(kCFAllocatorDefault, ff_now(), fid, fid, mask, 0,
+        n.x, n.y, 0, [FFHumanizer pressure], 0, down, true, 0);
+    if (!f) return NULL;
+    if (pSetInt) pSetInt(f, kIOHIDEventFieldDigitizerIsDisplayIntegrated, 1);
+    if (pSetSender) pSetSender(f, 0x0000000C00000000ULL | 0x80000000ULL | (uint64_t)fid);
     return f;
 }
 
 - (void)apply:(NSDictionary<NSNumber *, NSValue *> *)desired {
     [_lock lock];
-    if (!_client) { [_lock unlock]; return; }
+    if (!_client || !pDispatch || !pCollection) { [_lock unlock]; return; }
 
     NSMutableArray *remove = [NSMutableArray array];
     NSMutableArray *add = [NSMutableArray array];
@@ -172,34 +221,40 @@ static inline uint64_t ff_now(void) {
     for (NSNumber *k in _live) { if (!desired[k]) [remove addObject:k]; }
     if (!remove.count && !add.count && !move.count) { [_lock unlock]; return; }
 
-    IOHIDEventRef col = IOHIDEventCreateDigitizerEvent(kCFAllocatorDefault, ff_now(),
+    IOHIDEventRef col = pCollection(kCFAllocatorDefault, ff_now(),
         kIOHIDEventTypeDigitizer, 0, 0, kIOHIDDigitizerEventPosition, 0, 0, 0, 0, 0, 0,
         false, true, 0);
-    IOHIDEventSetIntegerValue(col, kIOHIDEventFieldDigitizerIsDisplayIntegrated, 1);
-    IOHIDEventSetIntegerValue(col, kIOHIDEventFieldDigitizerCollection, 1);
+    if (!col) { [_lock unlock]; return; }
+    if (pSetInt) {
+        pSetInt(col, kIOHIDEventFieldDigitizerIsDisplayIntegrated, 1);
+        pSetInt(col, kIOHIDEventFieldDigitizerCollection, 1);
+    }
 
     for (NSNumber *k in add) {
         CGPoint p = [desired[k] CGPointValue];
         uint32_t mask = kIOHIDDigitizerEventPosition | kIOHIDDigitizerEventRange |
                         kIOHIDDigitizerEventTouch | kIOHIDDigitizerEventStart;
-        IOHIDEventAppendEvent(col, [self fingerWithID:k.intValue point:p mask:mask down:YES]);
+        IOHIDEventRef f = [self fingerWithID:k.intValue point:p mask:mask down:YES];
+        if (f && pAppend) pAppend(col, f);
         _live[k] = desired[k];
     }
     for (NSNumber *k in move) {
         CGPoint p = [desired[k] CGPointValue];
-        IOHIDEventAppendEvent(col, [self fingerWithID:k.intValue point:p
-                                                 mask:kIOHIDDigitizerEventPosition down:YES]);
+        IOHIDEventRef f = [self fingerWithID:k.intValue point:p
+                                        mask:kIOHIDDigitizerEventPosition down:YES];
+        if (f && pAppend) pAppend(col, f);
         _live[k] = desired[k];
     }
     for (NSNumber *k in remove) {
         CGPoint p = [_live[k] CGPointValue];
         uint32_t mask = kIOHIDDigitizerEventRange | kIOHIDDigitizerEventTouch;
-        IOHIDEventAppendEvent(col, [self fingerWithID:k.intValue point:p mask:mask down:NO]);
+        IOHIDEventRef f = [self fingerWithID:k.intValue point:p mask:mask down:NO];
+        if (f && pAppend) pAppend(col, f);
         [_live removeObjectForKey:k];
     }
 
-    IOHIDEventSetSenderID(col, 0x0000000C00000000ULL | 0x80000000ULL);
-    IOHIDEventSystemClientDispatchEvent(_client, col);
+    if (pSetSender) pSetSender(col, 0x0000000C00000000ULL | 0x80000000ULL);
+    pDispatch(_client, col);
     [_lock unlock];
 }
 
@@ -209,7 +264,7 @@ static inline uint64_t ff_now(void) {
         CGPoint p = [_live[k] CGPointValue];
         uint32_t mask = kIOHIDDigitizerEventRange | kIOHIDDigitizerEventTouch;
         IOHIDEventRef f = [self fingerWithID:k.intValue point:p mask:mask down:NO];
-        if (_client) IOHIDEventSystemClientDispatchEvent(_client, f);
+        if (f && _client && pDispatch) pDispatch(_client, f);
     }
     [_live removeAllObjects];
     [_lock unlock];
@@ -251,8 +306,8 @@ static inline uint64_t ff_now(void) {
 }
 
 - (void)mouseDisconnected:(NSNotification *)n {
+    if (![n.object isKindOfClass:[GCMouse class]]) return;
     GCMouse *m = (GCMouse *)n.object;
-    if (![m isKindOfClass:[GCMouse class]]) return;
     m.mouseInput.mouseMovedHandler = nil;
     m.mouseInput.leftButton.valueChangedHandler = nil;
     m.mouseInput.rightButton.valueChangedHandler = nil;
@@ -458,11 +513,15 @@ static inline uint64_t ff_now(void) {
 #pragma mark - Launcher
 
 @implementation FFLauncher
-+ (BOOL)isRunning { return SBSProcessIDForDisplayIdentifier(CFSTR("com.dts.freefireth")) > 0; }
++ (BOOL)isRunning {
+    ff_resolve();
+    if (!pSBSProcessID) return NO;
+    return pSBSProcessID(CFSTR("com.dts.freefireth")) > 0;
+}
 + (void)launch {
-    if (SBSLaunchApplicationWithIdentifier(CFSTR("com.dts.freefireth"), false) != 0) {
-        [[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"freefire://"]
-                                           options:@{} completionHandler:nil];
-    }
+    ff_resolve();
+    if (pSBSLaunch && pSBSLaunch(CFSTR("com.dts.freefireth"), false) == 0) return;
+    [[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"freefire://"]
+                                       options:@{} completionHandler:nil];
 }
 @end
