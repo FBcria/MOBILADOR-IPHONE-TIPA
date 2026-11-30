@@ -54,26 +54,8 @@ static const size_t kRW = 1280, kRH = 720;
 
 - (BOOL)active { return _pip.isPictureInPictureActive; }
 
-- (void)prepareInView:(UIView *)host {
-    if (_pip) return;
-    _layer.frame = host.bounds;
-    [host.layer addSublayer:_layer];
+return _pip.isPictureInPictureActive; }
 
-    AVPictureInPictureControllerContentSource *src =
-        [[AVPictureInPictureControllerContentSource alloc]
-         initWithSampleBufferDisplayLayer:_layer playbackDelegate:self];
-    _pip = [[AVPictureInPictureController alloc] initWithContentSource:src];
-    _pip.delegate = self;
-    _pip.requiresLinearPlayback = YES;
-    _pip.canStartPictureInPictureAutomaticallyFromInline = YES;
-
-    AVAudioSession *s = [AVAudioSession sharedInstance];
-    [s setCategory:AVAudioSessionCategoryPlayback
-              mode:AVAudioSessionModeMoviePlayback
-           options:AVAudioSessionCategoryOptionMixWithOthers
-             error:nil];
-    [s setActive:YES error:nil];
-}
 
 - (void)start {
     if (!_pip || _pip.isPictureInPictureActive) return;
