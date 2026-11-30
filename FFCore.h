@@ -36,7 +36,6 @@ typedef NS_ENUM(NSInteger, FFMarkerType) {
 @interface FFHumanizer : NSObject
 + (CGPoint)jitter:(CGPoint)p;
 + (CGFloat)pressure;
-+ (NSTimeInterval)delay;
 @end
 
 @interface FFTouchInjector : NSObject
