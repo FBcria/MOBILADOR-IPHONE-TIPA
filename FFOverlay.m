@@ -52,10 +52,35 @@ static const size_t kRW = 1280, kRH = 720;
     return self;
 }
 
-- (BOOL)active { return _pip.isPictureInPictureActive; }
+- (BOOL)active {
+    return _pip.isPictureInPictureActive;
+}
 
-return _pip.isPictureInPictureActive; }
+- (void)prepareInView:(UIView *)host {
+    if (_pip) return;
+    @try {
+        _layer.frame = host.bounds;
+        [host.layer addSublayer:_layer];
 
+        AVPictureInPictureControllerContentSource *src =
+            [[AVPictureInPictureControllerContentSource alloc]
+             initWithSampleBufferDisplayLayer:_layer playbackDelegate:self];
+        _pip = [[AVPictureInPictureController alloc] initWithContentSource:src];
+        _pip.delegate = self;
+        _pip.requiresLinearPlayback = YES;
+        _pip.canStartPictureInPictureAutomaticallyFromInline = YES;
+
+        AVAudioSession *s = [AVAudioSession sharedInstance];
+        [s setCategory:AVAudioSessionCategoryPlayback
+                  mode:AVAudioSessionModeMoviePlayback
+               options:AVAudioSessionCategoryOptionMixWithOthers
+                 error:nil];
+        [s setActive:YES error:nil];
+    } @catch (NSException *e) {
+        NSLog(@"[FF] PiP falhou: %@", e);
+        _pip = nil;
+    }
+}
 
 - (void)start {
     if (!_pip || _pip.isPictureInPictureActive) return;
@@ -64,7 +89,9 @@ return _pip.isPictureInPictureActive; }
     [_pip startPictureInPicture];
 }
 
-- (void)stop { [_pip stopPictureInPicture]; }
+- (void)stop {
+    [_pip stopPictureInPicture];
+}
 
 - (void)pump {
     if (_layer.status == AVQueuedSampleBufferRenderingStatusFailed) [_layer flush];
@@ -184,19 +211,29 @@ return _pip.isPictureInPictureActive; }
 - (void)pictureInPictureControllerDidStartPictureInPicture:(AVPictureInPictureController *)c {
     if (self.onStart) self.onStart();
 }
+
 - (void)pictureInPictureControllerDidStopPictureInPicture:(AVPictureInPictureController *)c {
     [_link invalidate]; _link = nil;
     if (self.onStop) self.onStop();
 }
+
 - (void)pictureInPictureController:(AVPictureInPictureController *)c
     failedToStartPictureInPictureWithError:(NSError *)e {
     if (self.onStop) self.onStop();
 }
+
 - (CMTimeRange)pictureInPictureControllerTimeRangeForPlayback:(AVPictureInPictureController *)c {
     return CMTimeRangeMake(kCMTimeNegativeInfinity, kCMTimePositiveInfinity);
 }
-- (BOOL)pictureInPictureControllerIsPlaybackPaused:(AVPictureInPictureController *)c { return NO; }
+
+- (BOOL)pictureInPictureControllerIsPlaybackPaused:(AVPictureInPictureController *)c {
+    return NO;
+}
+
 - (void)pictureInPictureController:(AVPictureInPictureController *)c setPlaying:(BOOL)playing {}
+
 - (void)pictureInPictureController:(AVPictureInPictureController *)c
-    skipByInterval:(CMTime)i completion:(void (^)(void))completion { completion(); }
+    skipByInterval:(CMTime)i completion:(void (^)(void))completion {
+    completion();
+}
 @end
