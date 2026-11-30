@@ -121,6 +121,19 @@ CGRect FFCloseRect(void) {
     return CGRectMake(CGRectGetMaxX(p) - 44, CGRectGetMinY(p) + 6, 36, 36);
 }
 
+#pragma mark - Orientacao
+
+static BOOL gLandscape = NO;
+
+@implementation FFOrientation
++ (UIInterfaceOrientationMask)mask {
+    return gLandscape
+        ? (UIInterfaceOrientationMaskLandscapeLeft | UIInterfaceOrientationMaskLandscapeRight)
+        : UIInterfaceOrientationMaskPortrait;
+}
++ (void)setLandscape:(BOOL)on { gLandscape = on; }
+@end
+
 #pragma mark - Marker
 
 @implementation FFMarker
@@ -486,7 +499,6 @@ CGRect FFCloseRect(void) {
     FFMarkerType _captureType;
     NSInteger _captureStep;
     BOOL _dragBall;
-    CGPoint _ballGrab;
 }
 
 + (instancetype)shared {
@@ -622,8 +634,13 @@ CGRect FFCloseRect(void) {
 }
 
 - (NSInteger)chipAt:(CGPoint)p {
+    CGRect panel = FFPanelRect();
     for (NSUInteger i = 0; i < FFChipCount(); i++) {
-        if (CGRectContainsPoint(CGRectInset(FFChipRect(i), -2, -2), p)) return (NSInteger)i;
+        CGRect cr = FFChipRect(i);
+        CGRect abs = CGRectMake(cr.origin.x + CGRectGetMinX(panel) - 8,
+                                cr.origin.y + CGRectGetMinY(panel) + 40,
+                                cr.size.width, cr.size.height);
+        if (CGRectContainsPoint(CGRectInset(abs, -2, -2), p)) return (NSInteger)i;
     }
     return -1;
 }
@@ -815,20 +832,34 @@ CGRect FFCloseRect(void) {
     if (stamp > 0 && now - stamp < 1.0) return cached;
 
     BOOL found = NO;
-    int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0 };
-    size_t size = 0;
+    ff_resolve();
 
-    if (sysctl(mib, 4, NULL, &size, NULL, 0) == 0 && size > 0) {
-        struct kinfo_proc *procs = malloc(size);
-        if (procs) {
-            if (sysctl(mib, 4, procs, &size, NULL, 0) == 0) {
-                size_t count = size / sizeof(struct kinfo_proc);
-                for (size_t i = 0; i < count; i++) {
-                    const char *name = procs[i].kp_proc.p_comm;
-                    if (name && strcmp(name, "FreeFire") == 0) { found = YES; break; }
+    if (pSBSProcessID) {
+        @try {
+            found = pSBSProcessID(CFSTR("com.dts.freefireth")) > 0;
+        } @catch (NSException *e) {
+            FFLog(@"EXC sbs: %@", e.reason);
+        }
+    }
+
+    if (!found) {
+        int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0 };
+        size_t size = 0;
+        if (sysctl(mib, 4, NULL, &size, NULL, 0) == 0 && size > 0) {
+            struct kinfo_proc *procs = malloc(size);
+            if (procs) {
+                if (sysctl(mib, 4, procs, &size, NULL, 0) == 0) {
+                    size_t count = size / sizeof(struct kinfo_proc);
+                    for (size_t i = 0; i < count; i++) {
+                        const char *n = procs[i].kp_proc.p_comm;
+                        if (!n) continue;
+                        if (strcmp(n, "FreeFire") == 0 ||
+                            strcmp(n, "Free Fire") == 0 ||
+                            strcmp(n, "freefire") == 0) { found = YES; break; }
+                    }
                 }
+                free(procs);
             }
-            free(procs);
         }
     }
 
@@ -853,6 +884,7 @@ CGRect FFCloseRect(void) {
     } @catch (NSException *e) {
         FFLog(@"EXC launch: %@", e.reason);
     }
+    [[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"firefire://"]];
     [[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"freefire://"]
                                        options:@{} completionHandler:nil];
 }
