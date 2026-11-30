@@ -1,5 +1,10 @@
 name: build
 on: [push, workflow_dispatch]
+
+defaults:
+  run:
+    shell: bash
+
 jobs:
   tipa:
     runs-on: ubuntu-latest
@@ -9,7 +14,7 @@ jobs:
         run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
-            git curl xz-utils make ca-certificates file \
+            bash git curl xz-utils make ca-certificates file \
             libtinfo5 libncurses5 libxml2 libplist-utils rsync perl python3
 
       - uses: actions/checkout@v4
