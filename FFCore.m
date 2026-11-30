@@ -1,6 +1,11 @@
 #import "FFCore.h"
+#import <QuartzCore/QuartzCore.h>
+#import <GameController/GCMouse.h>
+#import <GameController/GCKeyboard.h>
 
-static NSString *const kProfileKey = @"FFProfile";
+static inline uint64_t ff_now(void) {
+    return (uint64_t)(CACurrentMediaTime() * 1000000000.0);
+}
 
 #pragma mark - Marker
 
@@ -38,13 +43,13 @@ static NSString *const kProfileKey = @"FFProfile";
 #pragma mark - Profile
 
 @implementation FFProfile
-+ (instancetype)shared {
-    static FFProfile *p;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ p = [self load] ?: [self makeDefault]; });
-    return p;
+
++ (NSString *)path {
+    return [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES)[0]
+            stringByAppendingPathComponent:@"profile.json"];
 }
-+ (instancetype)load {
+
++ (instancetype)loadSaved {
     NSData *d = [NSData dataWithContentsOfFile:[self path]];
     if (!d) return nil;
     NSDictionary *j = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
@@ -57,17 +62,17 @@ static NSString *const kProfileKey = @"FFProfile";
     p.jitter = [j[@"jitter"] boolValue];
     return p;
 }
-+ (NSString *)path {
-    return [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES)[0]
-            stringByAppendingPathComponent:@"profile.json"];
+
++ (instancetype)shared {
+    static FFProfile *p;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        FFProfile *loaded = [self loadSaved];
+        p = loaded ?: [self makeDefault];
+    });
+    return p;
 }
-- (void)save {
-    NSMutableArray *arr = [NSMutableArray array];
-    for (FFMarker *m in self.markers) [arr addObject:[m dict]];
-    NSDictionary *j = @{ @"markers": arr, @"sensitivity": @(self.sensitivity),
-                         @"fpsKey": @(self.fpsKey), @"jitter": @(self.jitter) };
-    [[NSJSONSerialization dataWithJSONObject:j options:0 error:nil] writeToFile:[FFProfile path] atomically:YES];
-}
+
 + (instancetype)makeDefault {
     FFProfile *p = [FFProfile new];
     p.markers = [NSMutableArray array];
@@ -90,6 +95,14 @@ static NSString *const kProfileKey = @"FFProfile";
     add(FFMarkerTypeFPS,     0,    @"FPS",    0.500, 0.480, 0.360);
     return p;
 }
+
+- (void)save {
+    NSMutableArray *arr = [NSMutableArray array];
+    for (FFMarker *m in self.markers) [arr addObject:[m dict]];
+    NSDictionary *j = @{ @"markers": arr, @"sensitivity": @(self.sensitivity),
+                         @"fpsKey": @(self.fpsKey), @"jitter": @(self.jitter) };
+    [[NSJSONSerialization dataWithJSONObject:j options:0 error:nil] writeToFile:[FFProfile path] atomically:YES];
+}
 @end
 
 #pragma mark - Device
@@ -110,7 +123,6 @@ static NSString *const kProfileKey = @"FFProfile";
                        p.y + (CGFloat)random() / RAND_MAX - 0.5);
 }
 + (CGFloat)pressure { return 0.85f + 0.15f * ((CGFloat)random() / RAND_MAX); }
-+ (NSTimeInterval)delay { return 0.003 + 0.006 * ((double)random() / RAND_MAX); }
 @end
 
 #pragma mark - TouchInjector
@@ -142,7 +154,7 @@ static NSString *const kProfileKey = @"FFProfile";
 
 - (IOHIDEventRef)fingerWithID:(int)fid point:(CGPoint)p mask:(uint32_t)mask down:(BOOL)down {
     CGPoint n = CGPointMake(p.x * [FFDevice scale], p.y * [FFDevice scale]);
-    IOHIDEventRef f = IOHIDEventCreateDigitizerFingerEvent(kCFAllocatorDefault, mach_absolute_time(),
+    IOHIDEventRef f = IOHIDEventCreateDigitizerFingerEvent(kCFAllocatorDefault, ff_now(),
         fid, fid, mask, 0, n.x, n.y, 0, [FFHumanizer pressure], 0, down, true, 0);
     IOHIDEventSetIntegerValue(f, kIOHIDEventFieldDigitizerIsDisplayIntegrated, 1);
     IOHIDEventSetSenderID(f, 0x0000000C00000000ULL | 0x80000000ULL | (uint64_t)fid);
@@ -160,7 +172,7 @@ static NSString *const kProfileKey = @"FFProfile";
     for (NSNumber *k in _live) { if (!desired[k]) [remove addObject:k]; }
     if (!remove.count && !add.count && !move.count) { [_lock unlock]; return; }
 
-    IOHIDEventRef col = IOHIDEventCreateDigitizerEvent(kCFAllocatorDefault, mach_absolute_time(),
+    IOHIDEventRef col = IOHIDEventCreateDigitizerEvent(kCFAllocatorDefault, ff_now(),
         kIOHIDEventTypeDigitizer, 0, 0, kIOHIDDigitizerEventPosition, 0, 0, 0, 0, 0, 0,
         false, true, 0);
     IOHIDEventSetIntegerValue(col, kIOHIDEventFieldDigitizerIsDisplayIntegrated, 1);
@@ -222,15 +234,21 @@ static NSString *const kProfileKey = @"FFProfile";
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(conn:)
             name:GCKeyboardDidConnectNotification object:nil];
         [GCController startWirelessControllerDiscoveryWithCompletionHandler:nil];
-        for (GCController *c in [GCController controllers]) if (c.mouse) [self attachMouse:c.mouse];
-        if ([GCKeyboard coalescedKeyboard]) [self attachKeyboard:[GCKeyboard coalescedKeyboard]];
+        for (GCController *c in [GCController controllers]) {
+            GCMouse *m = c.mouse;
+            if (m) [self attachMouse:m];
+        }
+        GCKeyboard *k = [GCKeyboard coalescedKeyboard];
+        if (k) [self attachKeyboard:k];
     }
     return self;
 }
 
 - (void)conn:(NSNotification *)n {
-    if ([n.object isKindOfClass:[GCController class]] && [(GCController *)n.object mouse])
-        [self attachMouse:[(GCController *)n.object mouse]];
+    if ([n.object isKindOfClass:[GCController class]]) {
+        GCMouse *m = [(GCController *)n.object mouse];
+        if (m) [self attachMouse:m];
+    }
     if ([n.object isKindOfClass:[GCKeyboard class]]) [self attachKeyboard:(GCKeyboard *)n.object];
 }
 
@@ -280,13 +298,15 @@ static NSString *const kProfileKey = @"FFProfile";
 
 - (instancetype)init {
     if ((self = [super init])) {
-        _keys = [NSMutableSet set]; _buttons = [NSMutableSet set]; _lock = [NSLock new];
+        _keys = [NSMutableSet set];
+        _buttons = [NSMutableSet set];
+        _lock = [NSLock new];
         _cursor = CGPointMake([FFDevice size].width / 2, [FFDevice size].height / 2);
         FFInputMonitor *m = [FFInputMonitor shared];
         __weak typeof(self) w = self;
-        m.onMouseMove = ^(CGFloat dx, CGFloat dy) { [w moved:dx:dy]; };
-        m.onMouseButton = ^(NSInteger b, BOOL p) { [w button:b:pressed:p]; };
-        m.onKey = ^(NSInteger k, BOOL p) { [w key:k:pressed:p]; };
+        m.onMouseMove = ^(CGFloat dx, CGFloat dy) { [w moved:dx :dy]; };
+        m.onMouseButton = ^(NSInteger b, BOOL p) { [w button:b pressed:p]; };
+        m.onKey = ^(NSInteger k, BOOL p) { [w key:k pressed:p]; };
     }
     return self;
 }
@@ -312,8 +332,9 @@ static NSString *const kProfileKey = @"FFProfile";
 
 - (void)tick {
     if (!_running) return;
-    NSDictionary *d;
-    [_lock lock]; d = [self desiredTouches]; [_lock unlock];
+    [_lock lock];
+    NSDictionary *d = [self desiredTouches];
+    [_lock unlock];
     [[FFTouchInjector shared] apply:d];
     if (self.onFrame) self.onFrame();
 }
@@ -329,7 +350,7 @@ static NSString *const kProfileKey = @"FFProfile";
     if ([_keys containsObject:@(0x16)]) vy -= 1;
     if ([_keys containsObject:@(0x14)]) vy += 1;
 
-    if ((vx || vy)) {
+    if (vx || vy) {
         for (FFMarker *m in p.markers) {
             if (m.type != FFMarkerTypeJoystick) continue;
             CGFloat len = hypot(vx, vy);
@@ -365,7 +386,10 @@ static NSString *const kProfileKey = @"FFProfile";
                        CGPointMake(c.x + _fpsAccum.x, c.y + _fpsAccum.y)];
             break;
         }
+    } else if ([_buttons containsObject:@(-1)]) {
+        out[@9] = [NSValue valueWithCGPoint:[FFHumanizer jitter:_cursor]];
     }
+
     return out;
 }
 
@@ -386,19 +410,7 @@ static NSString *const kProfileKey = @"FFProfile";
 - (void)button:(NSInteger)b pressed:(BOOL)pressed {
     [_lock lock];
     if (pressed) [_buttons addObject:@(b)]; else [_buttons removeObject:@(b)];
-    CGPoint target = _cursor;
     [_lock unlock];
-
-    if (b != -1 || _fps) return;
-    if (pressed) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)([FFHumanizer delay] * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            if (!self->_running || self->_fps) return;
-            [[FFTouchInjector shared] apply:@{ @9: [NSValue valueWithCGPoint:[FFHumanizer jitter:target]] }];
-        });
-    } else {
-        [[FFTouchInjector shared] apply:@{}];
-    }
 }
 
 - (void)key:(NSInteger)k pressed:(BOOL)pressed {
@@ -406,7 +418,8 @@ static NSString *const kProfileKey = @"FFProfile";
     if (k == [FFProfile shared].fpsKey && pressed) {
         _fps = !_fps;
         _fpsAccum = CGPointZero;
-        [_lock unlock]; return;
+        [_lock unlock];
+        return;
     }
     if (pressed) [_keys addObject:@(k)]; else [_keys removeObject:@(k)];
     [_lock unlock];
