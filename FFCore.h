@@ -16,6 +16,11 @@ CGRect FFBallRect(CGPoint center);
 CGRect FFPanelRect(void);
 CGRect FFCloseRect(void);
 
+@interface FFOrientation : NSObject
++ (UIInterfaceOrientationMask)mask;
++ (void)setLandscape:(BOOL)on;
+@end
+
 @interface FFMarker : NSObject
 @property (nonatomic, copy) NSString *uid;
 @property (nonatomic) FFMarkerType type;
