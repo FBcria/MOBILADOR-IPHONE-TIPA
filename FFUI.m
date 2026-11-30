@@ -133,10 +133,18 @@
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    FFLog(@"viewDidLoad inicio");
     _markerViews = [NSMutableDictionary dictionary];
     self.view.backgroundColor = [UIColor colorWithRed:0.04 green:0.09 blue:0.11 alpha:1];
-    [self build];
+    @try {
+        [self build];
+        FFLog(@"build ok");
+    } @catch (NSException *e) {
+        FFLog(@"EXC build: %@ | %@", e.name, e.reason);
+        FFLog(@"%@", [e.callStackSymbols componentsJoinedByString:@"\n"]);
+    }
     _ticker = [NSTimer scheduledTimerWithTimeInterval:0.7 repeats:YES block:^(NSTimer *t) { [self refresh]; }];
+    FFLog(@"viewDidLoad fim");
 }
 
 - (BOOL)prefersStatusBarHidden { return YES; }
