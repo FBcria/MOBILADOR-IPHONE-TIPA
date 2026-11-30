@@ -3,18 +3,25 @@
 #import "Bridge.h"
 
 typedef NS_ENUM(NSInteger, FFMarkerType) {
-    FFMarkerTypeTap = 0,
-    FFMarkerTypeHold,
-    FFMarkerTypeStick4,
-    FFMarkerTypeFPS,
-    FFMarkerTypeAim
+    FFMarkerTypeKey = 0,
+    FFMarkerTypeJoystick,
+    FFMarkerTypeFire,
+    FFMarkerTypeSight,
+    FFMarkerTypeFPS
 };
 
-CGRect FFChipRect(NSUInteger i);
 NSUInteger FFChipCount(void);
+CGRect FFChipRect(NSUInteger i);
 CGRect FFBallRect(CGPoint center);
 CGRect FFPanelRect(void);
 CGRect FFCloseRect(void);
+CGRect FFKeyMarkerRect(CGPoint c);
+CGRect FFDeleteBadge(CGPoint c);
+CGPoint FFJoySlot(CGPoint c, NSUInteger i);
+CGRect FFJoySlotRect(CGPoint c, NSUInteger i);
+CGRect FFPaletteRect(void);
+CGRect FFPaletteItemRect(NSUInteger i);
+CGRect FFMapChipRect(NSUInteger i);
 
 @interface FFOrientation : NSObject
 + (UIInterfaceOrientationMask)mask;
@@ -80,6 +87,9 @@ CGRect FFCloseRect(void);
 @property (nonatomic, readonly) BOOL capturing;
 @property (nonatomic, readonly) FFMarkerType capturingType;
 @property (nonatomic, readonly) NSInteger capturingStep;
+@property (nonatomic, readonly) BOOL mapping;
+@property (nonatomic, readonly) BOOL paletteOpen;
+@property (nonatomic, readonly) FFMarkerType newType;
 @property (nonatomic, copy) void (^onChip)(NSInteger index);
 @property (nonatomic, copy) void (^onFrame)(void);
 - (void)start;
@@ -87,6 +97,9 @@ CGRect FFCloseRect(void);
 - (void)beginCaptureFor:(FFMarkerType)type;
 - (void)cancelCapture;
 - (void)resetCursor;
+- (void)enterMapping;
+- (void)exitMapping;
+- (void)resetProfile;
 @end
 
 @interface FFSystemPointer : NSObject
