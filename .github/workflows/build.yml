@@ -118,8 +118,12 @@ jobs:
             fi
           fi
 
-          ICON=../../Resources/icon-1024.png
-          test -f "$ICON"
+          # extensao pode vir em maiuscula (PNG) ou minuscula (png)
+          ICON=$(ls -1 ../../Resources/icon-1024.* 2>/dev/null | head -n 1 || true)
+          echo "icone: $ICON"
+          test -n "$ICON"
+          identify "$ICON"
+
           for pair in "Icon-60@3x.png:180" "Icon-60@2x.png:120" "Icon-40@3x.png:120" \
                       "Icon-40@2x.png:80" "Icon-29@3x.png:87" "Icon-29@2x.png:58"; do
             name="${pair%%:*}"; size="${pair##*:}"
