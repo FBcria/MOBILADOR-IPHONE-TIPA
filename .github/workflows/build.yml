@@ -49,9 +49,17 @@ jobs:
 
           for f in clang clang++ ld64 ar ranlib strip; do test -x "$TC/$f"; done
 
-          ls -l "$TC"
+          # clang resolve o linker pelo nome 'ld'; o GNU ld quebra a emulação Mach-O
+          [ -e /usr/bin/ld.elf ] || mv /usr/bin/ld /usr/bin/ld.elf
+          ln -sf "$TC/ld64" /usr/bin/ld
+          ln -sf "$TC/ld64" /usr/local/bin/ld
+          ln -sf "$TC/ld64" /usr/local/bin/ld64
+          echo "PATH=/usr/local/bin:$PATH" >> "$GITHUB_ENV"
+          hash -r
+
+          test "$(command -v ld)" = "/usr/local/bin/ld"
+          ld -v 2>&1 | head -n 2
           "$TC/clang" --version | head -n 1
-          "$TC/ld64" --version 2>&1 | head -n 1
 
       - name: SDK
         run: |
@@ -61,6 +69,14 @@ jobs:
           test -d /root/sdks/iPhoneOS16.5.sdk
           mkdir -p "$THEOS/sdks"
           cp -R /root/sdks/iPhoneOS16.5.sdk "$THEOS/sdks/"
+
+      - name: Teste de link
+        run: |
+          set -euxo pipefail
+          printf 'int main(void){return 0;}\n' > /tmp/t.c
+          clang -target arm64-apple-ios15.0 -isysroot "$THEOS/sdks/iPhoneOS16.5.sdk" /tmp/t.c -o /tmp/t
+          file /tmp/t
+          file /tmp/t | grep -q "Mach-O 64-bit arm64"
 
       - name: ldid
         run: |
