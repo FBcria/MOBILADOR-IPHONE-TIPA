@@ -51,9 +51,7 @@ static const size_t kRW = 1280, kRH = 720;
     return self;
 }
 
-- (BOOL)active {
-    return _pip.isPictureInPictureActive;
-}
+- (BOOL)active { return _pip.isPictureInPictureActive; }
 
 - (void)prepareInView:(UIView *)host {
     if (_pip) return;
@@ -88,17 +86,12 @@ static const size_t kRW = 1280, kRH = 720;
     [_pip startPictureInPicture];
 }
 
-- (void)stop {
-    [_pip stopPictureInPicture];
-}
+- (void)stop { [_pip stopPictureInPicture]; }
 
 - (void)pump {
     if (_layer.status == AVQueuedSampleBufferRenderingStatusFailed) [_layer flush];
     CMSampleBufferRef sb = [self render];
-    if (sb) {
-        [_layer enqueueSampleBuffer:sb];
-        CFRelease(sb);
-    }
+    if (sb) { [_layer enqueueSampleBuffer:sb]; CFRelease(sb); }
 }
 
 #pragma mark - Texto
@@ -126,18 +119,148 @@ static const size_t kRW = 1280, kRH = 720;
     if (k == -2) return @"RMB";
     if (k >= 0x04 && k <= 0x1D) return [NSString stringWithFormat:@"%c", (char)('A' + k - 0x04)];
     if (k == 0x2C) return @"SPACE";
+    if (k == 0xE1) return @"SHIFT";
     return [NSString stringWithFormat:@"K%ld", (long)k];
 }
 
-#pragma mark - Painel
+#pragma mark - Desenho
+
+- (void)circle:(CGContextRef)ctx rect:(CGRect)r width:(CGFloat)w color:(UIColor *)c fill:(BOOL)fill {
+    if (fill) {
+        CGContextSetFillColorWithColor(ctx, [c colorWithAlphaComponent:0.06].CGColor);
+        CGContextFillEllipseInRect(ctx, r);
+    }
+    CGContextSetStrokeColorWithColor(ctx, c.CGColor);
+    CGContextSetLineWidth(ctx, w);
+    CGContextStrokeEllipseInRect(ctx, r);
+}
+
+- (void)drawKeyMarker:(CGContextRef)ctx m:(FFMarker *)m sx:(CGFloat)sx sy:(CGFloat)sy
+              white:(UIColor *)white {
+    CGPoint c = CGPointMake(m.x * [FFDevice size].width * sx, m.y * [FFDevice size].height * sy);
+    CGRect r = FFKeyMarkerRect(CGPointMake(c.x / sx, c.y / sy));
+    r = CGRectMake(r.origin.x * sx, r.origin.y * sy, r.size.width * sx, r.size.height * sy);
+
+    [self circle:ctx rect:r width:1.6 color:white fill:YES];
+
+    NSString *t = (m.type == FFMarkerTypeFire) ? @"TIRO"
+                : (m.type == FFMarkerTypeSight) ? @"MIRA"
+                : [self keyName:m.key];
+    [self text:ctx string:t at:CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r) + 4)
+            size:(m.type == FFMarkerTypeKey ? 13 : 10)
+           color:white center:YES right:NO];
+
+    CGRect b = FFDeleteBadge(CGPointMake(c.x / sx, c.y / sy));
+    b = CGRectMake(b.origin.x * sx, b.origin.y * sy, b.size.width * sx, b.size.height * sy);
+    [self circle:ctx rect:b width:1.2 color:[white colorWithAlphaComponent:0.75] fill:NO];
+    [self text:ctx string:@"x" at:CGPointMake(CGRectGetMidX(b), CGRectGetMidY(b) + 4)
+            size:11 color:[white colorWithAlphaComponent:0.75] center:YES right:NO];
+}
+
+- (void)drawJoystick:(CGContextRef)ctx m:(FFMarker *)m sx:(CGFloat)sx sy:(CGFloat)sy
+               white:(UIColor *)white {
+    CGPoint c = CGPointMake(m.x * [FFDevice size].width * sx, m.y * [FFDevice size].height * sy);
+    CGPoint cs = CGPointMake(c.x / sx, c.y / sy);
+
+    [self circle:ctx rect:CGRectMake(c.x - 60 * sx, c.y - 60 * sy, 120 * sx, 120 * sy)
+            width:1.2 color:[white colorWithAlphaComponent:0.55] fill:NO];
+
+    NSArray *labels = @[@"W", @"S", @"A", @"D"];
+    for (NSUInteger i = 0; i < 4; i++) {
+        CGRect sr = FFJoySlotRect(cs, i);
+        sr = CGRectMake(sr.origin.x * sx, sr.origin.y * sy,
+                        sr.size.width * sx, sr.size.height * sy);
+        [self circle:ctx rect:sr width:1.6 color:white fill:YES];
+        NSString *lab = labels[i];
+        if (m.slots.count == 4 && [m.slots[i] integerValue] != 0)
+            lab = [self keyName:[m.slots[i] integerValue]];
+        [self text:ctx string:lab at:CGPointMake(CGRectGetMidX(sr), CGRectGetMidY(sr) + 4)
+                size:12 color:white center:YES right:NO];
+    }
+
+    [self circle:ctx rect:CGRectMake(c.x - 4, c.y - 4, 8, 8) width:1.5 color:white fill:YES];
+
+    CGRect b = FFDeleteBadge(cs);
+    b = CGRectMake(b.origin.x * sx, b.origin.y * sy, b.size.width * sx, b.size.height * sy);
+    [self circle:ctx rect:b width:1.2 color:[white colorWithAlphaComponent:0.75] fill:NO];
+    [self text:ctx string:@"x" at:CGPointMake(CGRectGetMidX(b), CGRectGetMidY(b) + 4)
+            size:11 color:[white colorWithAlphaComponent:0.75] center:YES right:NO];
+}
+
+- (void)drawFPSZone:(CGContextRef)ctx m:(FFMarker *)m sx:(CGFloat)sx sy:(CGFloat)sy
+              white:(UIColor *)white {
+    CGSize s = [FFDevice size];
+    CGFloat w = m.radius * s.width * 2 * sx;
+    CGFloat h = w * 0.62;
+    CGPoint c = CGPointMake(m.x * s.width * sx, m.y * s.height * sy);
+    CGRect r = CGRectMake(c.x - w / 2, c.y - h / 2, w, h);
+    UIBezierPath *p = [UIBezierPath bezierPathWithRoundedRect:r cornerRadius:14 * sx];
+    CGContextSetStrokeColorWithColor(ctx, [white colorWithAlphaComponent:0.45].CGColor);
+    CGContextSetLineWidth(ctx, 1.4);
+    CGContextAddPath(ctx, p.CGPath);
+    CGContextStrokePath(ctx);
+    [self text:ctx string:@"FPS" at:CGPointMake(c.x, c.y + 4) size:12
+           color:[white colorWithAlphaComponent:0.8] center:YES right:NO];
+}
+
+- (void)drawMapping:(CGContextRef)ctx sx:(CGFloat)sx sy:(CGFloat)sy {
+    CGSize s = [FFDevice size];
+    UIColor *white = UIColor.whiteColor;
+
+    CGContextSetFillColorWithColor(ctx, [UIColor colorWithWhite:0 alpha:0.35].CGColor);
+    CGContextFillRect(ctx, CGRectMake(0, 0, kRW, kRH));
+
+    for (FFMarker *m in [FFProfile shared].markers) {
+        if (m.type == FFMarkerTypeJoystick) [self drawJoystick:ctx m:m sx:sx sy:sy white:white];
+        else if (m.type == FFMarkerTypeFPS) [self drawFPSZone:ctx m:m sx:sx sy:sy white:white];
+        else [self drawKeyMarker:ctx m:m sx:sx sy:sy white:white];
+    }
+
+    NSArray *chips = @[@"KEYS", @"RESET", @"DEL ALL", @"PRONTO"];
+    for (NSUInteger i = 0; i < 4; i++) {
+        CGRect cr = FFMapChipRect(i);
+        cr = CGRectMake(cr.origin.x * sx, cr.origin.y * sy, cr.size.width * sx, cr.size.height * sy);
+        UIBezierPath *cp = [UIBezierPath bezierPathWithRoundedRect:cr cornerRadius:8 * sx];
+        BOOL on = (i == 0 && [FFMappingEngine shared].paletteOpen);
+        CGContextSetFillColorWithColor(ctx, (on ? white : [UIColor colorWithWhite:1 alpha:0.14]).CGColor);
+        CGContextAddPath(ctx, cp.CGPath);
+        CGContextFillPath(ctx);
+        [self text:ctx string:chips[i] at:CGPointMake(CGRectGetMidX(cr), CGRectGetMidY(cr) + 4)
+                size:11 color:(on ? UIColor.blackColor : white) center:YES right:NO];
+    }
+
+    if (![FFMappingEngine shared].paletteOpen) return;
+
+    CGRect pr = FFPaletteRect();
+    CGRect prs = CGRectMake(pr.origin.x * sx, pr.origin.y * sy,
+                            pr.size.width * sx, pr.size.height * sy);
+    UIBezierPath *pp = [UIBezierPath bezierPathWithRoundedRect:prs cornerRadius:14 * sx];
+    CGContextSetFillColorWithColor(ctx, [UIColor colorWithWhite:0.97 alpha:0.98].CGColor);
+    CGContextAddPath(ctx, pp.CGPath);
+    CGContextFillPath(ctx);
+
+    NSArray *names = @[@"KEY", @"JOYSTICK", @"TIRO", @"MIRA"];
+    for (NSUInteger i = 0; i < 4; i++) {
+        CGRect ir = FFPaletteItemRect(i);
+        ir = CGRectMake(ir.origin.x * sx, ir.origin.y * sy,
+                        ir.size.width * sx, ir.size.height * sy);
+        BOOL on = ((NSInteger)i == (NSInteger)[FFMappingEngine shared].newType);
+        UIBezierPath *ip = [UIBezierPath bezierPathWithRoundedRect:ir cornerRadius:10 * sx];
+        CGContextSetFillColorWithColor(ctx, (on ? UIColor.blackColor
+                                                : [UIColor colorWithWhite:0.90 alpha:1]).CGColor);
+        CGContextAddPath(ctx, ip.CGPath);
+        CGContextFillPath(ctx);
+        [self text:ctx string:names[i] at:CGPointMake(CGRectGetMidX(ir), CGRectGetMidY(ir) + 4)
+                size:12 color:(on ? UIColor.whiteColor : UIColor.blackColor) center:YES right:NO];
+    }
+    (void)s;
+}
 
 - (void)drawPanel:(CGContextRef)ctx sx:(CGFloat)sx sy:(CGFloat)sy accent:(UIColor *)accent {
     CGRect r = FFPanelRect();
-    CGRect pr = CGRectMake(r.origin.x * sx, r.origin.y * sy,
-                           r.size.width * sx, r.size.height * sy);
-
+    CGRect pr = CGRectMake(r.origin.x * sx, r.origin.y * sy, r.size.width * sx, r.size.height * sy);
     UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:pr cornerRadius:16 * sx];
-    CGContextSetFillColorWithColor(ctx, [UIColor colorWithWhite:0.04 alpha:0.94].CGColor);
+    CGContextSetFillColorWithColor(ctx, [UIColor colorWithWhite:0.04 alpha:0.95].CGColor);
     CGContextAddPath(ctx, path.CGPath);
     CGContextFillPath(ctx);
     CGContextSetStrokeColorWithColor(ctx, [UIColor colorWithWhite:1 alpha:0.12].CGColor);
@@ -150,8 +273,7 @@ static const size_t kRW = 1280, kRH = 720;
 
     CGContextSetFillColorWithColor(ctx, accent.CGColor);
     CGContextFillEllipseInRect(ctx, CGRectMake(CGRectGetMinX(pr) + pad, hy - 4, 8, 8));
-    [self text:ctx string:@"FF EXTERNAL"
-            at:CGPointMake(CGRectGetMinX(pr) + pad + 14, hy + 4)
+    [self text:ctx string:@"FF EXTERNAL" at:CGPointMake(CGRectGetMinX(pr) + pad + 14, hy + 4)
             size:13 color:accent center:NO right:NO];
 
     FFMappingEngine *e = [FFMappingEngine shared];
@@ -164,20 +286,17 @@ static const size_t kRW = 1280, kRH = 720;
             size:12 color:UIColor.whiteColor center:NO right:YES];
 
     CGRect xr = FFCloseRect();
-    xr = CGRectMake(xr.origin.x * sx, xr.origin.y * sy,
-                    xr.size.width * sx, xr.size.height * sy);
+    xr = CGRectMake(xr.origin.x * sx, xr.origin.y * sy, xr.size.width * sx, xr.size.height * sy);
     [self text:ctx string:@"X" at:CGPointMake(CGRectGetMidX(xr), CGRectGetMidY(xr) + 6)
             size:18 color:UIColor.whiteColor center:YES right:NO];
 
     for (NSUInteger i = 0; i < FFChipCount(); i++) {
-        NSString *t = @[@"MODO FPS", @"ANALÓGICO", @"ATIRAR LMB", @"MIRAR RMB"][i];
+        NSString *t = @[@"MODO FPS", @"MAPEADOR", @"ATIRAR LMB", @"MIRAR RMB"][i];
         UIColor *c = (i == 0 && e.fpsMode) ? accent : UIColor.whiteColor;
-
         CGRect cr = FFChipRect(i);
         cr = CGRectMake(cr.origin.x * sx + CGRectGetMinX(pr) - 8 * sx,
                         cr.origin.y * sy + CGRectGetMinY(pr) + 40 * sy,
                         cr.size.width * sx, cr.size.height * sy);
-
         UIBezierPath *cp = [UIBezierPath bezierPathWithRoundedRect:cr cornerRadius:7 * sx];
         CGContextSetFillColorWithColor(ctx, [c colorWithAlphaComponent:0.16].CGColor);
         CGContextAddPath(ctx, cp.CGPath);
@@ -186,7 +305,6 @@ static const size_t kRW = 1280, kRH = 720;
         CGContextSetLineWidth(ctx, 1.2);
         CGContextAddPath(ctx, cp.CGPath);
         CGContextStrokePath(ctx);
-
         [self text:ctx string:t at:CGPointMake(CGRectGetMidX(cr), CGRectGetMidY(cr) + 4)
                 size:10 color:c center:YES right:NO];
     }
@@ -194,12 +312,10 @@ static const size_t kRW = 1280, kRH = 720;
     NSArray *lines = @[
         [NSString stringWithFormat:@"Bridge: %@",
             [FFTouchInjector shared].ready ? @"OK" : @"FALHA"],
-        [NSString stringWithFormat:@"senderID: 0x%llx",
-            [FFTouchInjector shared].senderID],
+        [NSString stringWithFormat:@"senderID: 0x%llx", [FFTouchInjector shared].senderID],
         [NSString stringWithFormat:@"Marcadores: %lu",
             (unsigned long)[FFProfile shared].markers.count],
-        [NSString stringWithFormat:@"Tecla FPS: %@",
-            [self keyName:[FFProfile shared].fpsKey]]
+        [NSString stringWithFormat:@"Tecla FPS: %@", [self keyName:[FFProfile shared].fpsKey]]
     ];
     CGFloat ly = CGRectGetMaxY(pr) - 92 * sy;
     for (NSString *l in lines) {
@@ -238,51 +354,40 @@ static const size_t kRW = 1280, kRH = 720;
     FFProfile *p = [FFProfile shared];
     FFMappingEngine *e = [FFMappingEngine shared];
 
-    for (FFMarker *m in p.markers) {
-        if (m.type == FFMarkerTypeFPS) continue;
-        CGPoint c = CGPointMake(m.x * s.width * sx, m.y * s.height * sy);
-        CGFloat r = m.radius * s.width * sx;
-        CGRect rect = CGRectMake(c.x - r, c.y - r, r * 2, r * 2);
-        UIColor *col = (m.type == FFMarkerTypeAim)
-            ? [UIColor colorWithRed:1 green:0.75 blue:0.2 alpha:1]
-            : accent;
-
-        CGContextSetFillColorWithColor(ctx, [col colorWithAlphaComponent:0.12].CGColor);
-        CGContextFillEllipseInRect(ctx, rect);
-        CGContextSetStrokeColorWithColor(ctx, [col colorWithAlphaComponent:0.9].CGColor);
-        CGContextSetLineWidth(ctx, 2);
-        CGContextStrokeEllipseInRect(ctx, rect);
-
-        NSString *tag = (m.type == FFMarkerTypeAim)
-            ? @"MIRAR · RMB"
-            : [NSString stringWithFormat:@"%@ · %@", m.label, [self keyName:m.key]];
-        [self text:ctx string:tag at:CGPointMake(c.x, c.y + 4)
-                size:11 color:UIColor.whiteColor center:YES right:NO];
-    }
-
-    if (e.fpsMode) {
-        for (FFMarker *m in p.markers) {
-            if (m.type != FFMarkerTypeFPS) continue;
-            CGPoint c = CGPointMake(m.x * s.width * sx, m.y * s.height * sy);
-            CGContextSetStrokeColorWithColor(ctx, [accent colorWithAlphaComponent:0.45].CGColor);
-            CGContextSetLineWidth(ctx, 1.5);
-            CGContextStrokeEllipseInRect(ctx, CGRectMake(c.x - 26, c.y - 26, 52, 52));
-            break;
-        }
-    }
-
-    if (p.panelOpen) {
-        [self drawPanel:ctx sx:sx sy:sy accent:accent];
+    if (e.mapping) {
+        [self drawMapping:ctx sx:sx sy:sy];
     } else {
-        CGPoint b = CGPointMake(p.ballX * s.width * sx, p.ballY * s.height * sy);
-        CGFloat br = 24 * sx;
-        CGContextSetFillColorWithColor(ctx, [UIColor colorWithWhite:0 alpha:0.55].CGColor);
-        CGContextFillEllipseInRect(ctx, CGRectMake(b.x - br, b.y - br, br * 2, br * 2));
-        CGContextSetStrokeColorWithColor(ctx, accent.CGColor);
-        CGContextSetLineWidth(ctx, 2);
-        CGContextStrokeEllipseInRect(ctx, CGRectMake(b.x - br, b.y - br, br * 2, br * 2));
-        CGContextSetFillColorWithColor(ctx, accent.CGColor);
-        CGContextFillEllipseInRect(ctx, CGRectMake(b.x - 7, b.y - 7, 14, 14));
+        for (FFMarker *m in p.markers) {
+            if (m.type == FFMarkerTypeFPS) continue;
+            if (m.type == FFMarkerTypeJoystick) [self drawJoystick:ctx m:m sx:sx sy:sy
+                                                             white:UIColor.whiteColor];
+            else [self drawKeyMarker:ctx m:m sx:sx sy:sy white:UIColor.whiteColor];
+        }
+
+        if (e.fpsMode) {
+            for (FFMarker *m in p.markers) {
+                if (m.type != FFMarkerTypeFPS) continue;
+                CGPoint c = CGPointMake(m.x * s.width * sx, m.y * s.height * sy);
+                CGContextSetStrokeColorWithColor(ctx, [accent colorWithAlphaComponent:0.45].CGColor);
+                CGContextSetLineWidth(ctx, 1.5);
+                CGContextStrokeEllipseInRect(ctx, CGRectMake(c.x - 26, c.y - 26, 52, 52));
+                break;
+            }
+        }
+
+        if (p.panelOpen) {
+            [self drawPanel:ctx sx:sx sy:sy accent:accent];
+        } else {
+            CGPoint b = CGPointMake(p.ballX * s.width * sx, p.ballY * s.height * sy);
+            CGFloat br = 24 * sx;
+            CGContextSetFillColorWithColor(ctx, [UIColor colorWithWhite:0 alpha:0.55].CGColor);
+            CGContextFillEllipseInRect(ctx, CGRectMake(b.x - br, b.y - br, br * 2, br * 2));
+            CGContextSetStrokeColorWithColor(ctx, accent.CGColor);
+            CGContextSetLineWidth(ctx, 2);
+            CGContextStrokeEllipseInRect(ctx, CGRectMake(b.x - br, b.y - br, br * 2, br * 2));
+            CGContextSetFillColorWithColor(ctx, accent.CGColor);
+            CGContextFillEllipseInRect(ctx, CGRectMake(b.x - 7, b.y - 7, 14, 14));
+        }
     }
 
     if (!e.fpsMode) {
@@ -298,11 +403,9 @@ static const size_t kRW = 1280, kRH = 720;
     CVPixelBufferUnlockBaseAddress(pb, 0);
 
     CMSampleBufferRef sb = NULL;
-    CMSampleTimingInfo t = {
-        CMTimeMake(1, 60),
-        CMClockGetTime(CMClockGetHostTimeClock()),
-        kCMTimeInvalid
-    };
+    CMSampleTimingInfo t = { CMTimeMake(1, 60),
+                             CMClockGetTime(CMClockGetHostTimeClock()),
+                             kCMTimeInvalid };
     CMSampleBufferCreateReadyWithImageBuffer(NULL, pb, _fmt, &t, &sb);
     CVPixelBufferRelease(pb);
     return sb;
@@ -313,31 +416,21 @@ static const size_t kRW = 1280, kRH = 720;
 - (void)pictureInPictureControllerDidStartPictureInPicture:(AVPictureInPictureController *)c {
     if (self.onStart) self.onStart();
 }
-
 - (void)pictureInPictureControllerDidStopPictureInPicture:(AVPictureInPictureController *)c {
     [_link invalidate];
     _link = nil;
     if (self.onStop) self.onStop();
 }
-
 - (void)pictureInPictureController:(AVPictureInPictureController *)c
     failedToStartPictureInPictureWithError:(NSError *)e {
     FFLog(@"PiP falhou: %@", e);
     if (self.onStop) self.onStop();
 }
-
 - (CMTimeRange)pictureInPictureControllerTimeRangeForPlayback:(AVPictureInPictureController *)c {
     return CMTimeRangeMake(kCMTimeNegativeInfinity, kCMTimePositiveInfinity);
 }
-
-- (BOOL)pictureInPictureControllerIsPlaybackPaused:(AVPictureInPictureController *)c {
-    return NO;
-}
-
+- (BOOL)pictureInPictureControllerIsPlaybackPaused:(AVPictureInPictureController *)c { return NO; }
 - (void)pictureInPictureController:(AVPictureInPictureController *)c setPlaying:(BOOL)playing {}
-
 - (void)pictureInPictureController:(AVPictureInPictureController *)c
-    skipByInterval:(CMTime)i completion:(void (^)(void))completion {
-    completion();
-}
+    skipByInterval:(CMTime)i completion:(void (^)(void))completion { completion(); }
 @end
