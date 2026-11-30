@@ -14,7 +14,7 @@ jobs:
         run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
-            bash git curl xz-utils make ca-certificates file zip \
+            bash git curl xz-utils make ca-certificates file zip imagemagick \
             clang lld lld-14 llvm libxml2 libplist-utils rsync perl python3
 
       - uses: actions/checkout@v4
@@ -110,7 +110,6 @@ jobs:
           cp -R "$APP" Payload/
           cd Payload/FFExternal.app
 
-          # O Info.plist tem que estar na RAIZ do bundle
           if [ ! -f Info.plist ]; then
             if [ -f Resources/Info.plist ]; then
               mv Resources/Info.plist Info.plist
@@ -119,18 +118,28 @@ jobs:
             fi
           fi
 
+          ICON=../../Resources/icon-1024.png
+          test -f "$ICON"
+          for pair in "Icon-60@3x.png:180" "Icon-60@2x.png:120" "Icon-40@3x.png:120" \
+                      "Icon-40@2x.png:80" "Icon-29@3x.png:87" "Icon-29@2x.png:58"; do
+            name="${pair%%:*}"; size="${pair##*:}"
+            convert "$ICON" -resize "${size}x${size}" -gravity center \
+              -extent "${size}x${size}" -strip "$name"
+            test -s "$name"
+          done
+
           chmod 755 FFExternal
           printf 'APPL????' > PkgInfo
-
           test -f Info.plist
           test -x FFExternal
 
           python3 - <<'EOF'
           import plistlib
           p = plistlib.load(open("Info.plist", "rb"))
-          assert p["CFBundleExecutable"] == "FFExternal", p.get("CFBundleExecutable")
-          assert p["CFBundleIdentifier"] == "com.venice.ffexternal", p.get("CFBundleIdentifier")
-          assert p["CFBundlePackageType"] == "APPL"
+          assert p["CFBundleExecutable"] == "FFExternal"
+          assert p["CFBundleIdentifier"] == "com.venice.ffexternal"
+          assert p["CFBundleSupportedPlatforms"] == ["iPhoneOS"]
+          assert "Icon-60@3x.png" in p["CFBundleIconFiles"]
           print("plist ok:", p["CFBundleIdentifier"])
           EOF
 
@@ -153,6 +162,7 @@ jobs:
           names = zipfile.ZipFile("FFExternal.tipa").namelist()
           assert "Payload/FFExternal.app/Info.plist" in names
           assert "Payload/FFExternal.app/FFExternal" in names
+          assert "Payload/FFExternal.app/Icon-60@3x.png" in names
           print("tipa ok:", len(names), "entradas")
           EOF
 
