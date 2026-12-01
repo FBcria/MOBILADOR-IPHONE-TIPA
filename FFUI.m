@@ -3,6 +3,7 @@
 #import "FFOverlay.h"
 #import "FFLog.h"
 #import <AVKit/AVKit.h>
+#import <QuartzCore/QuartzCore.h>
 
 @implementation FFRootViewController {
     UILabel *_stateLabel;
@@ -17,9 +18,16 @@
     self.view.backgroundColor = UIColor.blackColor;
     [FFOrientation setLandscape:NO];
     [self build];
+
+    /* Referencia fraca: o timer nao segura mais o controller. */
+    __weak typeof(self) w = self;
     _ticker = [NSTimer scheduledTimerWithTimeInterval:0.8 repeats:YES block:^(NSTimer *t) {
-        [self refresh];
+        [w refresh];
     }];
+}
+
+- (void)dealloc {
+    [_ticker invalidate];
 }
 
 - (void)viewDidAppear:(BOOL)animated {
@@ -36,8 +44,6 @@
     };
     [FFOverlay shared].onStart = ^{
         FFLog(@"onStart");
-        [FFProfile shared].panelOpen = NO;
-        [[FFProfile shared] save];
         [[FFMappingEngine shared] start];
         [FFSystemPointer hide:YES];
         [FFLauncher launch];
@@ -201,5 +207,136 @@
         [[FFOverlay shared] stop];
     }
     [self refresh];
+}
+@end
+
+#pragma mark - FFPanel
+
+@implementation FFPanel {
+    UIStackView *_tabs;
+    UIButton *_close;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) [self setup];
+    return self;
+}
+
+- (instancetype)initWithCoder:(NSCoder *)c {
+    if ((self = [super initWithCoder:c])) [self setup];
+    return self;
+}
+
+- (void)setup {
+    self.backgroundColor = [UIColor colorWithWhite:0.04 alpha:0.95];
+    self.layer.cornerRadius = 16;
+    self.layer.cornerCurve = kCACornerCurveContinuous;
+    self.layer.borderWidth = 1.5;
+    self.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.12].CGColor;
+    _accent = [UIColor colorWithRed:0 green:0.9 blue:0.63 alpha:1];
+
+    _close = [UIButton buttonWithType:UIButtonTypeSystem];
+    [_close setTitle:@"X" forState:UIControlStateNormal];
+    [_close setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    _close.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightBold];
+    _close.translatesAutoresizingMaskIntoConstraints = NO;
+    [_close addTarget:self action:@selector(closeTapped)
+     forControlEvents:UIControlEventTouchUpInside];
+    [self addSubview:_close];
+
+    _content = [UIView new];
+    _content.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:_content];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [_close.topAnchor constraintEqualToAnchor:self.topAnchor constant:8],
+        [_close.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-10],
+        [_close.widthAnchor constraintEqualToConstant:32],
+        [_close.heightAnchor constraintEqualToConstant:32],
+
+        [_content.topAnchor constraintEqualToAnchor:self.topAnchor constant:14],
+        [_content.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:16],
+        [_content.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-16],
+        [_content.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-14],
+        [_content.heightAnchor constraintGreaterThanOrEqualToConstant:60]
+    ]];
+}
+
+- (void)closeTapped {
+    if (self.onClose) self.onClose();
+}
+
+- (void)setAccent:(UIColor *)accent {
+    _accent = accent ?: [UIColor colorWithRed:0 green:0.9 blue:0.63 alpha:1];
+}
+
+- (UILabel *)label:(NSString *)s size:(CGFloat)size weight:(UIFontWeight)w color:(UIColor *)c {
+    UILabel *l = [UILabel new];
+    l.text = s;
+    l.font = [UIFont systemFontOfSize:size weight:w];
+    l.textColor = c ?: UIColor.whiteColor;
+    l.translatesAutoresizingMaskIntoConstraints = NO;
+    [(self.content ?: self) addSubview:l];
+    return l;
+}
+
+- (void)setTabs:(NSArray<NSString *> *)names selected:(NSInteger)sel target:(id)t action:(SEL)a {
+    [_tabs removeFromSuperview];
+
+    _tabs = [UIStackView new];
+    _tabs.axis = UILayoutConstraintAxisHorizontal;
+    _tabs.spacing = 8;
+    _tabs.distribution = UIStackViewDistributionFillEqually;
+    _tabs.translatesAutoresizingMaskIntoConstraints = NO;
+
+    UIView *host = self.content ?: self;
+    [host addSubview:_tabs];
+
+    for (NSUInteger i = 0; i < names.count; i++) {
+        BOOL on = ((NSInteger)i == sel);
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+        [b setTitle:names[i] forState:UIControlStateNormal];
+        b.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+        b.tag = (NSInteger)i;
+        b.layer.cornerRadius = 8;
+        b.layer.cornerCurve = kCACornerCurveContinuous;
+        b.backgroundColor = on ? self.accent : [UIColor colorWithWhite:1 alpha:0.14];
+        [b setTitleColor:(on ? UIColor.blackColor : UIColor.whiteColor)
+                forState:UIControlStateNormal];
+        [b.heightAnchor constraintEqualToConstant:30].active = YES;
+        if (t && a) [b addTarget:t action:a forControlEvents:UIControlEventTouchUpInside];
+        [_tabs addArrangedSubview:b];
+    }
+
+    [NSLayoutConstraint activateConstraints:@[
+        [_tabs.topAnchor constraintEqualToAnchor:host.topAnchor],
+        [_tabs.leadingAnchor constraintEqualToAnchor:host.leadingAnchor],
+        [_tabs.trailingAnchor constraintEqualToAnchor:host.trailingAnchor]
+    ]];
+}
+
+- (UILabel *)clock {
+    if (!_clock) {
+        _clock = [self label:@"00:00:00" size:12 weight:UIFontWeightMedium
+                       color:[UIColor colorWithWhite:1 alpha:0.72]];
+        _clock.font = [UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightMedium];
+        [NSLayoutConstraint activateConstraints:@[
+            [_clock.topAnchor constraintEqualToAnchor:(self.content ?: self).topAnchor constant:36],
+            [_clock.trailingAnchor constraintEqualToAnchor:(self.content ?: self).trailingAnchor]
+        ]];
+    }
+    return _clock;
+}
+
+- (UILabel *)fpsLabel {
+    if (!_fpsLabel) {
+        _fpsLabel = [self label:@"FPS OFF" size:12 weight:UIFontWeightMedium
+                          color:[UIColor colorWithWhite:1 alpha:0.72]];
+        [NSLayoutConstraint activateConstraints:@[
+            [_fpsLabel.centerYAnchor constraintEqualToAnchor:self.clock.centerYAnchor],
+            [_fpsLabel.leadingAnchor constraintEqualToAnchor:(self.content ?: self).leadingAnchor]
+        ]];
+    }
+    return _fpsLabel;
 }
 @end
