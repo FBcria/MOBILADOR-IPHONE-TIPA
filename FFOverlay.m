@@ -600,7 +600,7 @@ static const NSInteger kInputFrameGap = 2;
     CFDictionaryRef att = (__bridge CFDictionaryRef)@{
         (id)kCMSampleAttachmentKey_DisplayImmediately: @YES
     };
-    CMSampleBufferSetAttachments(sb, att, kCMSampleBufferAttachmentModeShouldPropagate);
+    CMSampleBufferSetAttachments(sb, att, kCMAttachmentMode_ShouldPropagate);
     return sb;
 }
 
