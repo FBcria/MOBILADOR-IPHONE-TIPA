@@ -8,6 +8,9 @@
 
 static const size_t kRW = 1280, kRH = 720;
 
+/* Intervalo minimo, em vsyncs, entre dois redesenhos disparados por input. */
+static const NSInteger kInputFrameGap = 2;
+
 @interface FFOverlay () <AVPictureInPictureControllerDelegate,
                           AVPictureInPictureSampleBufferPlaybackDelegate>
 - (BOOL)layerReady;
@@ -25,6 +28,7 @@ static const size_t kRW = 1280, kRH = 720;
     BOOL _starting;
     BOOL _dirty;
     NSUInteger _tick;
+    NSInteger _touchAt;
     NSInteger _tries;
 }
 
@@ -42,6 +46,7 @@ static const size_t kRW = 1280, kRH = 720;
         _layer.frame = CGRectMake(0, 0, kRW, kRH);
         _clock = [NSDateFormatter new];
         _clock.dateFormat = @"HH:mm:ss";
+        _touchAt = -1000;
 
         /* Um colorspace por vida do overlay, nao um por frame. */
         _cs = CGColorSpaceCreateDeviceRGB();
@@ -78,7 +83,17 @@ static const size_t kRW = 1280, kRH = 720;
     return _layer.status == AVQueuedSampleBufferRenderingStatusRendering;
 }
 
+/* Redesenho imediato: transicoes de estado, painel, mapeador. */
 - (void)setNeedsFrame { _dirty = YES; }
+
+/* Redesenho vindo de input continuo: no maximo um a cada kInputFrameGap
+   vsyncs, e nunca repetido dentro do mesmo frame. */
+- (void)touch {
+    NSInteger now = (NSInteger)_tick;
+    if (now - _touchAt < kInputFrameGap) return;
+    _touchAt = now;
+    _dirty = YES;
+}
 
 - (CMVideoFormatDescriptionRef)format {
     if (_fmt) return _fmt;
@@ -230,9 +245,8 @@ static const size_t kRW = 1280, kRH = 720;
 
     _tick++;
 
-    /* Durante o start a layer precisa de frames cheios. Depois disso:
-       redesenha na hora se o estado mudou (dirty), senao so num slot
-       de ~10 fps, que basta para o relogio. */
+    /* Start em frame cheio. Depois: imediato se o estado pediu, senao
+       apenas no slot de ~10 fps (relogio e folga de input). */
     BOOL force = _starting || _dirty;
     if (!force && (_tick % 6) != 0) return;
     if (!_starting) _dirty = NO;
