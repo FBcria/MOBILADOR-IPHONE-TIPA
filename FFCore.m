@@ -886,7 +886,8 @@ static const NSInteger kProfileVersion = 2;
 }
 
 - (void)moved:(CGFloat)dx :(CGFloat)dy {
-    [[FFOverlay shared] setNeedsFrame];
+    /* Caminho de alta frequencia: marca no maximo um frame a cada 2 vsyncs. */
+    [[FFOverlay shared] touch];
     [_lock lock];
     FFProfile *p = [FFProfile shared];
 
@@ -999,10 +1000,18 @@ static const NSInteger kProfileVersion = 2;
     [_lock unlock];
 }
 
+/* Pre-condicao: _lock NAO esta travado. Mutacao de perfil fica no lock,
+   o save (IO de disco) roda fora dele para nao travar o tick de 60 Hz. */
 - (void)bindKey:(NSInteger)k {
     FFProfile *p = [FFProfile shared];
 
-    if (_captureType == FFMarkerTypeJoystick) {
+    [_lock lock];
+    FFMarkerType type = _captureType;
+    NSInteger step = _captureStep;
+    [_lock unlock];
+
+    if (type == FFMarkerTypeJoystick) {
+        [_lock lock];
         FFMarker *target = nil;
         for (FFMarker *m in p.markers) if (m.type == FFMarkerTypeJoystick) { target = m; break; }
         if (!target) {
@@ -1014,46 +1023,55 @@ static const NSInteger kProfileVersion = 2;
         }
         NSMutableArray *sl = [NSMutableArray arrayWithArray:target.slots ?: @[@0, @0, @0, @0]];
         while (sl.count < 4) [sl addObject:@0];
-        if (_captureStep < 4) sl[_captureStep] = @(k);
+        if (step >= 0 && step < 4) sl[step] = @(k);
         target.slots = sl;
-        _captureStep++;
+        step++;
+        _captureStep = step;
+        if (step >= 4) _capturing = NO;
+        [_lock unlock];
+
         [p save];
         [[FFOverlay shared] setNeedsFrame];
-        if (_captureStep >= 4) _capturing = NO;
         return;
     }
 
-    if (_captureType == FFMarkerTypeFPS) {
+    if (type == FFMarkerTypeFPS) {
+        [_lock lock];
         p.fpsKey = k;
-        [p save];
         _capturing = NO;
+        [_lock unlock];
+
+        [p save];
         [[FFOverlay shared] setNeedsFrame];
         return;
     }
 
+    [_lock lock];
     FFMarker *target = nil;
-    for (FFMarker *m in p.markers) if (m.type == _captureType && !m.locked) { target = m; break; }
+    for (FFMarker *m in p.markers) if (m.type == type && !m.locked) { target = m; break; }
     if (!target) {
         target = [FFMarker new];
-        target.type = _captureType;
-        target.label = [FFMarker titleForType:_captureType];
+        target.type = type;
+        target.label = [FFMarker titleForType:type];
         target.x = 0.5; target.y = 0.5;
-        target.radius = (_captureType == FFMarkerTypeKey) ? 0.050 : 0.055;
+        target.radius = (type == FFMarkerTypeKey) ? 0.050 : 0.055;
         [p.markers addObject:target];
     }
     target.key = k;
-    [p save];
     _capturing = NO;
+    [_lock unlock];
+
+    [p save];
     [[FFOverlay shared] setNeedsFrame];
-    FFLog(@"bind %ld -> %ld", (long)_captureType, (long)k);
+    FFLog(@"bind %ld -> %ld", (long)type, (long)k);
 }
 
 - (void)key:(NSInteger)k pressed:(BOOL)pressed {
     [[FFOverlay shared] setNeedsFrame];
     [_lock lock];
     if (pressed && _capturing) {
-        [self bindKey:k];
         [_lock unlock];
+        [self bindKey:k];
         return;
     }
     if (k == [FFProfile shared].fpsKey && pressed) {
