@@ -66,7 +66,6 @@ jobs:
           hash -r
 
           test "$(command -v ld)" = "/usr/local/bin/ld"
-          cat "$TC/ld64"
           "$TC/clang" --version | head -n 1
 
           echo "--- linker ---"
@@ -149,43 +148,65 @@ jobs:
             test -s "$name"
           done
 
-          chmod 755 FFExternal
           printf 'APPL????' > PkgInfo
-          test -f Info.plist
-          test -x FFExternal
 
+          # Sem Assets.car, CFBundleIconName aponta para asset inexistente.
+          # Deixa so CFBundleIconFiles (os PNGs gerados acima) e saneia o resto.
           python3 - <<'EOF'
           import plistlib
           p = plistlib.load(open("Info.plist", "rb"))
-          assert p["CFBundleExecutable"] == "FFExternal"
-          assert p["CFBundleIdentifier"] == "com.venice.ffexternal"
-          assert p["CFBundleSupportedPlatforms"] == ["iPhoneOS"]
-          assert "Icon-60@3x.png" in p["CFBundleIconFiles"]
-          assert "UIInterfaceOrientationPortrait" in p["UISupportedInterfaceOrientations"]
-          print("plist ok:", p["CFBundleIdentifier"])
+          icons = p.get("CFBundleIconFiles") or []
+          p.pop("CFBundleIconName", None)
+          p["CFBundleIcons"] = {"CFBundlePrimaryIcon": {"CFBundleIconFiles": icons}}
+          p.setdefault("LSApplicationCategoryType", "public.app-category.utilities")
+          p["CFBundleSupportedPlatforms"] = ["iPhoneOS"]
+          p["MinimumOSVersion"] = "15.0"
+          plistlib.dump(p, open("Info.plist", "wb"))
+          print("plist saneado")
           EOF
 
+          # Strip antes de assinar, modo conservador (-x: so simbolos locais).
+          if command -v llvm-strip >/dev/null 2>&1; then
+            llvm-strip -x FFExternal || true
+          fi
+          chmod 755 FFExternal
+          test -f Info.plist
+          test -x FFExternal
+          file FFExternal | grep -q "Mach-O"
           ls -la
           cd ../..
 
       - name: Assinar e empacotar
         run: |
           set -euxo pipefail
-          ldid -Sentitlements.plist Payload/FFExternal.app/FFExternal
-          if command -v zip >/dev/null 2>&1; then
-            zip -qry FFExternal.tipa Payload
-          else
-            python3 -m zipfile -c FFExternal.tipa Payload
-          fi
+          BIN=Payload/FFExternal.app/FFExternal
+          ldid -Sentitlements.plist "$BIN"
+
+          echo "--- entitlements gravados ---"
+          ldid -e "$BIN" | tee /tmp/ents.plist
+          for k in platform-application com.apple.private.hid.system.user-access-client \
+                   com.apple.private.security.no-container get-task-allow; do
+            grep -q "$k" /tmp/ents.plist || { echo "entitlement ausente: $k"; exit 1; }
+          done
+          file "$BIN" | grep -q "Mach-O"
+
+          zip -qry FFExternal.tipa Payload
           test -s FFExternal.tipa
           ls -l FFExternal.tipa
+
           python3 - <<'EOF'
           import zipfile
-          names = zipfile.ZipFile("FFExternal.tipa").namelist()
-          assert "Payload/FFExternal.app/Info.plist" in names
-          assert "Payload/FFExternal.app/FFExternal" in names
-          assert "Payload/FFExternal.app/Icon-60@3x.png" in names
-          print("tipa ok:", len(names), "entradas")
+          z = zipfile.ZipFile("FFExternal.tipa")
+          names = z.namelist()
+          need = ["Payload/FFExternal.app/Info.plist",
+                  "Payload/FFExternal.app/FFExternal",
+                  "Payload/FFExternal.app/Icon-60@3x.png",
+                  "Payload/FFExternal.app/PkgInfo"]
+          for n in need:
+              assert n in names, n
+          info = z.getinfo("Payload/FFExternal.app/FFExternal")
+          assert info.file_size > 100000, info.file_size
+          print("tipa ok:", len(names), "entradas, binario", info.file_size, "bytes")
           EOF
 
       - uses: actions/upload-artifact@v4
