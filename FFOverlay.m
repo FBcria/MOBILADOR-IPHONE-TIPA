@@ -81,14 +81,18 @@ static const size_t kRW = 1280, kRH = 720;
 
 - (void)start {
     if (!_pip || _pip.isPictureInPictureActive) return;
+    [_link invalidate];
+    _link = nil;
     _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(pump)];
     [_link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+    FFLog(@"PiP start pedido");
     [_pip startPictureInPicture];
 }
 
 - (void)stop { [_pip stopPictureInPicture]; }
 
 - (void)pump {
+    if (_layer.superlayer) _layer.frame = _layer.superlayer.bounds;
     if (_layer.status == AVQueuedSampleBufferRenderingStatusFailed) [_layer flush];
     CMSampleBufferRef sb = [self render];
     if (sb) { [_layer enqueueSampleBuffer:sb]; CFRelease(sb); }
@@ -414,23 +418,36 @@ static const size_t kRW = 1280, kRH = 720;
 #pragma mark - Delegates
 
 - (void)pictureInPictureControllerDidStartPictureInPicture:(AVPictureInPictureController *)c {
+    FFLog(@"PiP ativo");
     if (self.onStart) self.onStart();
 }
+
 - (void)pictureInPictureControllerDidStopPictureInPicture:(AVPictureInPictureController *)c {
     [_link invalidate];
     _link = nil;
+    [FFProfile shared].panelOpen = NO;
+    [[FFProfile shared] save];
+    FFLog(@"PiP parado");
     if (self.onStop) self.onStop();
 }
+
 - (void)pictureInPictureController:(AVPictureInPictureController *)c
     failedToStartPictureInPictureWithError:(NSError *)e {
     FFLog(@"PiP falhou: %@", e);
+    [_link invalidate];
+    _link = nil;
+    [FFProfile shared].panelOpen = NO;
     if (self.onStop) self.onStop();
 }
+
 - (CMTimeRange)pictureInPictureControllerTimeRangeForPlayback:(AVPictureInPictureController *)c {
     return CMTimeRangeMake(kCMTimeNegativeInfinity, kCMTimePositiveInfinity);
 }
+
 - (BOOL)pictureInPictureControllerIsPlaybackPaused:(AVPictureInPictureController *)c { return NO; }
+
 - (void)pictureInPictureController:(AVPictureInPictureController *)c setPlaying:(BOOL)playing {}
+
 - (void)pictureInPictureController:(AVPictureInPictureController *)c
     skipByInterval:(CMTime)i completion:(void (^)(void))completion { completion(); }
 @end
