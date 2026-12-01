@@ -12,4 +12,5 @@
 - (void)start;
 - (void)stop;
 - (void)setNeedsFrame;
+- (void)touch;
 @end
