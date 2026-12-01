@@ -36,20 +36,22 @@
     };
     [FFOverlay shared].onStart = ^{
         FFLog(@"onStart");
-        [FFMappingEngine shared].panelOpen = NO;
-        [[FFProfile shared] setPanelOpen:NO];
+        [FFProfile shared].panelOpen = NO;
+        [[FFProfile shared] save];
         [[FFMappingEngine shared] start];
         [FFSystemPointer hide:YES];
         [FFLauncher launch];
-        w->_pending = NO;
-        [w refresh];
+        FFRootViewController *s = w;
+        s->_pending = NO;
+        [s refresh];
     };
     [FFOverlay shared].onStop = ^{
         FFLog(@"onStop");
         [[FFMappingEngine shared] stop];
         [FFSystemPointer hide:NO];
-        w->_pending = NO;
-        [w refresh];
+        FFRootViewController *s = w;
+        s->_pending = NO;
+        [s refresh];
     };
     [self refresh];
 }
