@@ -1,5 +1,6 @@
 #import "FFCore.h"
 #import "FFLog.h"
+#import "FFOverlay.h"
 #import <QuartzCore/QuartzCore.h>
 #import <GameController/GCMouse.h>
 #import <GameController/GCKeyboard.h>
@@ -613,6 +614,7 @@ static const NSInteger kProfileVersion = 2;
     [_lock lock];
     _cursor = CGPointMake([FFDevice size].width / 2, [FFDevice size].height / 2);
     [_lock unlock];
+    [[FFOverlay shared] setNeedsFrame];
 }
 
 - (void)start {
@@ -625,9 +627,10 @@ static const NSInteger kProfileVersion = 2;
     _fps = NO;
     [self resetCursor];
 
-    /* Abre o painel direto: antes ele so aparecia depois de arrastar a bolinha. */
+    /* Unica fonte da verdade do painel: o start abre, o failStart/stop fecham. */
     [FFProfile shared].panelOpen = YES;
     [[FFProfile shared] save];
+    [[FFOverlay shared] setNeedsFrame];
 
     _timer = [NSTimer timerWithTimeInterval:1.0 / 60.0 repeats:YES block:^(NSTimer *t) { [self tick]; }];
     [[NSRunLoop mainRunLoop] addTimer:_timer forMode:NSRunLoopCommonModes];
@@ -644,6 +647,7 @@ static const NSInteger kProfileVersion = 2;
     [_timer invalidate]; _timer = nil;
     [[FFTouchInjector shared] releaseAll];
     [_keys removeAllObjects]; [_buttons removeAllObjects]; _fps = NO;
+    [[FFOverlay shared] setNeedsFrame];
     FFLog(@"engine stop");
 }
 
@@ -653,12 +657,14 @@ static const NSInteger kProfileVersion = 2;
     _captureType = type;
     _captureStep = 0;
     [_lock unlock];
+    [[FFOverlay shared] setNeedsFrame];
 }
 
 - (void)cancelCapture {
     [_lock lock];
     _capturing = NO;
     [_lock unlock];
+    [[FFOverlay shared] setNeedsFrame];
 }
 
 - (void)enterMapping {
@@ -671,6 +677,7 @@ static const NSInteger kProfileVersion = 2;
     [_lock unlock];
     [[FFProfile shared] setPanelOpen:NO];
     [[FFProfile shared] save];
+    [[FFOverlay shared] setNeedsFrame];
     FFLog(@"mapping ON");
 }
 
@@ -681,6 +688,7 @@ static const NSInteger kProfileVersion = 2;
     _dragUID = nil;
     [_lock unlock];
     [[FFProfile shared] save];
+    [[FFOverlay shared] setNeedsFrame];
     FFLog(@"mapping OFF");
 }
 
@@ -689,6 +697,7 @@ static const NSInteger kProfileVersion = 2;
     [FFProfile shared].markers = [[FFProfile makeDefault] markers];
     [[FFProfile shared] save];
     [_lock unlock];
+    [[FFOverlay shared] setNeedsFrame];
     FFLog(@"profile reset");
 }
 
@@ -819,6 +828,7 @@ static const NSInteger kProfileVersion = 2;
     m.y = MIN(MAX(p.y, 24), s.height - 24) / s.height;
     [[FFProfile shared].markers addObject:m];
     [[FFProfile shared] save];
+    [[FFOverlay shared] setNeedsFrame];
     FFLog(@"place %ld", (long)_newType);
 }
 
@@ -876,6 +886,7 @@ static const NSInteger kProfileVersion = 2;
 }
 
 - (void)moved:(CGFloat)dx :(CGFloat)dy {
+    [[FFOverlay shared] setNeedsFrame];
     [_lock lock];
     FFProfile *p = [FFProfile shared];
 
@@ -939,6 +950,7 @@ static const NSInteger kProfileVersion = 2;
 }
 
 - (void)button:(NSInteger)b pressed:(BOOL)pressed {
+    [[FFOverlay shared] setNeedsFrame];
     FFProfile *p = [FFProfile shared];
     [_lock lock];
 
@@ -1006,6 +1018,7 @@ static const NSInteger kProfileVersion = 2;
         target.slots = sl;
         _captureStep++;
         [p save];
+        [[FFOverlay shared] setNeedsFrame];
         if (_captureStep >= 4) _capturing = NO;
         return;
     }
@@ -1014,6 +1027,7 @@ static const NSInteger kProfileVersion = 2;
         p.fpsKey = k;
         [p save];
         _capturing = NO;
+        [[FFOverlay shared] setNeedsFrame];
         return;
     }
 
@@ -1030,10 +1044,12 @@ static const NSInteger kProfileVersion = 2;
     target.key = k;
     [p save];
     _capturing = NO;
+    [[FFOverlay shared] setNeedsFrame];
     FFLog(@"bind %ld -> %ld", (long)_captureType, (long)k);
 }
 
 - (void)key:(NSInteger)k pressed:(BOOL)pressed {
+    [[FFOverlay shared] setNeedsFrame];
     [_lock lock];
     if (pressed && _capturing) {
         [self bindKey:k];
