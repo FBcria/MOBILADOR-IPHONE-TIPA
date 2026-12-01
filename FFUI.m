@@ -17,13 +17,15 @@
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.blackColor;
     [FFOrientation setLandscape:NO];
-    [self build];
+    @try { [self build]; }
+    @catch (NSException *e) { FFLog(@"EXC build: %@ | %@", e.name, e.reason); }
 
     /* Referencia fraca: o timer nao segura mais o controller. */
     __weak typeof(self) w = self;
     _ticker = [NSTimer scheduledTimerWithTimeInterval:0.8 repeats:YES block:^(NSTimer *t) {
         [w refresh];
     }];
+    FFLog(@"viewDidLoad ok");
 }
 
 - (void)dealloc {
@@ -33,32 +35,36 @@
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
     FFLog(@"viewDidAppear");
-    @try { [[FFOverlay shared] prepareInView:self.view]; }
-    @catch (NSException *e) { FFLog(@"EXC overlay: %@", e.reason); }
+    @try {
+        @try { [[FFOverlay shared] prepareInView:self.view]; }
+        @catch (NSException *e) { FFLog(@"EXC overlay: %@", e.reason); }
 
-    __weak typeof(self) w = self;
-    [FFMappingEngine shared].onChip = ^(NSInteger i) {
-        if (i == 0) [[FFMappingEngine shared] beginCaptureFor:FFMarkerTypeFPS];
-        if (i == 1) [[FFMappingEngine shared] enterMapping];
-        [w refresh];
-    };
-    [FFOverlay shared].onStart = ^{
-        FFLog(@"onStart");
-        [[FFMappingEngine shared] start];
-        [FFSystemPointer hide:YES];
-        [FFLauncher launch];
-        FFRootViewController *s = w;
-        s->_pending = NO;
-        [s refresh];
-    };
-    [FFOverlay shared].onStop = ^{
-        FFLog(@"onStop");
-        [[FFMappingEngine shared] stop];
-        [FFSystemPointer hide:NO];
-        FFRootViewController *s = w;
-        s->_pending = NO;
-        [s refresh];
-    };
+        __weak typeof(self) w = self;
+        [FFMappingEngine shared].onChip = ^(NSInteger i) {
+            if (i == 0) [[FFMappingEngine shared] beginCaptureFor:FFMarkerTypeFPS];
+            if (i == 1) [[FFMappingEngine shared] enterMapping];
+            [w refresh];
+        };
+        [FFOverlay shared].onStart = ^{
+            FFLog(@"onStart");
+            [[FFMappingEngine shared] start];
+            [FFSystemPointer hide:YES];
+            [FFLauncher launch];
+            FFRootViewController *s = w;
+            s->_pending = NO;
+            [s refresh];
+        };
+        [FFOverlay shared].onStop = ^{
+            FFLog(@"onStop");
+            [[FFMappingEngine shared] stop];
+            [FFSystemPointer hide:NO];
+            FFRootViewController *s = w;
+            s->_pending = NO;
+            [s refresh];
+        };
+    } @catch (NSException *e) {
+        FFLog(@"EXC viewDidAppear: %@ | %@", e.name, e.reason);
+    }
     [self refresh];
 }
 
@@ -142,30 +148,34 @@
 }
 
 - (void)refresh {
-    BOOL active = [FFOverlay shared].active;
-    BOOL starting = [FFOverlay shared].starting;
-    BOOL game = [FFLauncher isRunning];
+    @try {
+        BOOL active = [FFOverlay shared].active;
+        BOOL starting = [FFOverlay shared].starting;
+        BOOL game = [FFLauncher isRunning];
 
-    if (active || starting) _pending = NO;
-    if (_pending && CACurrentMediaTime() - _pendingSince > 4.0) {
-        FFLog(@"pending expirou");
-        _pending = NO;
-    }
+        if (active || starting) _pending = NO;
+        if (_pending && CACurrentMediaTime() - _pendingSince > 4.0) {
+            FFLog(@"pending expirou");
+            _pending = NO;
+        }
 
-    if (!_hudSwitch.isTracking && !_pending) [_hudSwitch setOn:active animated:YES];
+        if (!_hudSwitch.isTracking && !_pending) [_hudSwitch setOn:active animated:YES];
 
-    if (active) {
-        _stateLabel.text = @"● ONLINE";
-        _stateLabel.textColor = [UIColor colorWithRed:0 green:0.9 blue:0.63 alpha:1];
-    } else if (starting) {
-        _stateLabel.text = @"● SUBINDO HUD";
-        _stateLabel.textColor = [UIColor systemYellowColor];
-    } else if (game) {
-        _stateLabel.text = @"● FREE FIRE ABERTO";
-        _stateLabel.textColor = UIColor.systemGreenColor;
-    } else {
-        _stateLabel.text = @"● OFFLINE";
-        _stateLabel.textColor = [UIColor colorWithWhite:1 alpha:0.6];
+        if (active) {
+            _stateLabel.text = @"● ONLINE";
+            _stateLabel.textColor = [UIColor colorWithRed:0 green:0.9 blue:0.63 alpha:1];
+        } else if (starting) {
+            _stateLabel.text = @"● SUBINDO HUD";
+            _stateLabel.textColor = [UIColor systemYellowColor];
+        } else if (game) {
+            _stateLabel.text = @"● FREE FIRE ABERTO";
+            _stateLabel.textColor = UIColor.systemGreenColor;
+        } else {
+            _stateLabel.text = @"● OFFLINE";
+            _stateLabel.textColor = [UIColor colorWithWhite:1 alpha:0.6];
+        }
+    } @catch (NSException *e) {
+        FFLog(@"EXC refresh: %@", e.reason);
     }
 }
 
