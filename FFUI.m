@@ -174,6 +174,8 @@
             _stateLabel.text = @"● OFFLINE";
             _stateLabel.textColor = [UIColor colorWithWhite:1 alpha:0.6];
         }
+
+        FFLog(@"refresh fim active=%d starting=%d game=%d", active, starting, game);
     } @catch (NSException *e) {
         FFLog(@"EXC refresh: %@", e.reason);
     }
