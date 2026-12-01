@@ -9,6 +9,7 @@ static const size_t kRW = 1280, kRH = 720;
 
 @interface FFOverlay () <AVPictureInPictureControllerDelegate,
                           AVPictureInPictureSampleBufferPlaybackDelegate>
+- (BOOL)layerReady;
 @end
 
 @implementation FFOverlay {
@@ -56,6 +57,12 @@ static const size_t kRW = 1280, kRH = 720;
 - (BOOL)active { return _pip.isPictureInPictureActive; }
 - (BOOL)starting { return _starting; }
 - (BOOL)possible { return _pip.isPictureInPicturePossible; }
+
+/* AVSampleBufferDisplayLayer nao tem isReadyForDisplay (isso e do AVPlayerLayer).
+   A prontidao vem do status do protocolo AVQueuedSampleBufferRendering. */
+- (BOOL)layerReady {
+    return _layer.status == AVQueuedSampleBufferRenderingStatusRendering;
+}
 
 - (CMVideoFormatDescriptionRef)format {
     if (_fmt) return _fmt;
@@ -133,7 +140,7 @@ static const size_t kRW = 1280, kRH = 720;
     [self pump];
     [self pump];
 
-    FFLog(@"start: aquecendo (ready=%d)", (int)_layer.isReadyForDisplay);
+    FFLog(@"start: aquecendo (ready=%d)", (int)[self layerReady]);
     [self attemptStart];
 
     __weak typeof(self) w = self;
@@ -151,7 +158,7 @@ static const size_t kRW = 1280, kRH = 720;
     if (!_pip) { [self failStart:@"pip sumiu"]; return; }
     if (_pip.isPictureInPictureActive) { _starting = NO; return; }
 
-    if (_pip.isPictureInPicturePossible && _layer.isReadyForDisplay) {
+    if (_pip.isPictureInPicturePossible && [self layerReady]) {
         FFLog(@"start: possivel na tentativa %ld, chamando startPictureInPicture", (long)_tries);
         @try {
             [_pip startPictureInPicture];
@@ -164,7 +171,7 @@ static const size_t kRW = 1280, kRH = 720;
 
     if (_tries >= 16) {
         FFLog(@"start: nunca ficou possivel (possible=%d ready=%d)",
-              (int)_pip.isPictureInPicturePossible, (int)_layer.isReadyForDisplay);
+              (int)_pip.isPictureInPicturePossible, (int)[self layerReady]);
         [self failStart:@"nao possivel"];
         return;
     }
@@ -435,7 +442,7 @@ static const size_t kRW = 1280, kRH = 720;
             (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
             (id)kCVPixelBufferWidthKey: @(kRW),
             (id)kCVPixelBufferHeightKey: @(kRH),
-            (id)kCVPixelBufferIOSurfacePropertiesKey: @{}
+            (id)kCVPixelBufferIOSurfacePropertiesKey: @@{}
         };
         CVPixelBufferPoolCreate(NULL, NULL, (__bridge CFDictionaryRef)attrs, &_pool);
     }
