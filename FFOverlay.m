@@ -5,11 +5,23 @@
 #import <CoreMedia/CoreMedia.h>
 #import <CoreText/CoreText.h>
 #import <QuartzCore/QuartzCore.h>
+#import <dlfcn.h>
 
 static const size_t kRW = 1280, kRH = 720;
 
 /* Intervalo minimo, em vsyncs, entre dois redesenhos disparados por input. */
 static const NSInteger kInputFrameGap = 2;
+
+/* CMSampleBufferSetAttachments nao resolve no stub do SDK: resolvido em runtime. */
+typedef OSStatus (*PFNSetAttachments)(CMSampleBufferRef, CFDictionaryRef, uint32_t);
+static PFNSetAttachments pSetAttachments;
+
+static void ff_resolve_coremedia(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        pSetAttachments = (PFNSetAttachments)dlsym(RTLD_DEFAULT, "CMSampleBufferSetAttachments");
+    });
+}
 
 /* timebase e readonly no protocolo; a escrita e por setTimebase:. */
 @interface AVSampleBufferDisplayLayer (FFTimebase)
@@ -46,6 +58,7 @@ static const NSInteger kInputFrameGap = 2;
 
 - (instancetype)init {
     if ((self = [super init])) {
+        ff_resolve_coremedia();
         _layer = [AVSampleBufferDisplayLayer new];
         _layer.videoGravity = AVLayerVideoGravityResizeAspect;
         _layer.frame = CGRectMake(0, 0, kRW, kRH);
@@ -66,7 +79,7 @@ static const NSInteger kInputFrameGap = 2;
             (id)kCVPixelBufferIOSurfacePropertiesKey: @{}
         };
         CVReturn r = CVPixelBufferPoolCreate(NULL, NULL, (__bridge CFDictionaryRef)attrs, &_pool);
-        FFLog(@"overlay init pool=%p ret=%d", _pool, (int)r);
+        FFLog(@"overlay init pool=%p ret=%d setAtt=%p", _pool, (int)r, pSetAttachments);
         [self format];
     }
     return self;
@@ -220,7 +233,8 @@ static const NSInteger kInputFrameGap = 2;
 }
 
 /* Para o loop e deixa a layer limpa: sem buffers presos e sem timebase,
-   a proxima tentativa nao herda um render travado. */
+   a proxima tentativa nao herda um render travado. Sem timebase a layer
+   tambem exibe cada frame assim que ele entra na fila. */
 - (void)teardownLayer {
     [_link invalidate];
     _link = nil;
@@ -596,11 +610,14 @@ static const NSInteger kInputFrameGap = 2;
     CVPixelBufferRelease(pb);
     if (st != noErr) return NULL;
 
-    /* Sem isto o primeiro frame pode ficar preso e o status nunca vira Rendering. */
-    CFDictionaryRef att = (__bridge CFDictionaryRef)@{
-        (id)kCMSampleAttachmentKey_DisplayImmediately: @YES
-    };
-    CMSampleBufferSetAttachments(sb, att, kCMAttachmentMode_ShouldPropagate);
+    /* Display imediato quando o simbolo existe no runtime; sem ele o frame
+       ainda aparece, porque a layer fica sem timebase. */
+    if (pSetAttachments) {
+        CFDictionaryRef att = (__bridge CFDictionaryRef)@{
+            (id)kCMSampleAttachmentKey_DisplayImmediately: @YES
+        };
+        pSetAttachments(sb, att, (uint32_t)kCMAttachmentMode_ShouldPropagate);
+    }
     return sb;
 }
 
