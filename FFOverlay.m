@@ -11,6 +11,11 @@ static const size_t kRW = 1280, kRH = 720;
 /* Intervalo minimo, em vsyncs, entre dois redesenhos disparados por input. */
 static const NSInteger kInputFrameGap = 2;
 
+/* timebase e readonly no protocolo; a escrita e por setTimebase:. */
+@interface AVSampleBufferDisplayLayer (FFTimebase)
+- (void)setTimebase:(CMTimebaseRef)timebase;
+@end
+
 @interface FFOverlay () <AVPictureInPictureControllerDelegate,
                           AVPictureInPictureSampleBufferPlaybackDelegate>
 - (BOOL)layerReady;
@@ -219,7 +224,9 @@ static const NSInteger kInputFrameGap = 2;
 - (void)teardownLayer {
     [_link invalidate];
     _link = nil;
-    @try { _layer.timebase = nil; } @catch (NSException *e) {}
+    @try {
+        if ([_layer respondsToSelector:@selector(setTimebase:)]) [_layer setTimebase:NULL];
+    } @catch (NSException *e) {}
     @try { [_layer flush]; } @catch (NSException *e) {}
     _dirty = YES;
 }
@@ -593,7 +600,7 @@ static const NSInteger kInputFrameGap = 2;
     CFDictionaryRef att = (__bridge CFDictionaryRef)@{
         (id)kCMSampleAttachmentKey_DisplayImmediately: @YES
     };
-    CMSampleBufferSetAttachments(sb, att, kCMSampleBufferAttachmentModeShouldPropagateAttachments);
+    CMSampleBufferSetAttachments(sb, att, kCMSampleBufferAttachmentModeShouldPropagate);
     return sb;
 }
 
