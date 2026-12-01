@@ -4,7 +4,7 @@ INSTALL_PATH = /Applications
 APPLICATION_NAME = FFExternal
 
 FFExternal_FILES = main.m AppDelegate.m FFCore.m FFOverlay.m FFUI.m FFLog.m
-FFExternal_FRAMEWORKS = UIKit AVKit AVFoundation GameController CoreText QuartzCore IOKit CoreVideo
+FFExternal_FRAMEWORKS = UIKit AVKit AVFoundation GameController CoreText QuartzCore IOKit CoreVideo CoreMedia
 FFExternal_PRIVATE_FRAMEWORKS = SpringBoardServices
 FFExternal_CODESIGN_FLAGS = -Sentitlements.plist
 FFExternal_CFLAGS = -fobjc-arc -fno-modules -Wno-everything
