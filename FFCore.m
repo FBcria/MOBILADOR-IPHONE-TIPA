@@ -4,7 +4,8 @@
 #import <QuartzCore/QuartzCore.h>
 #import <GameController/GCMouse.h>
 #import <GameController/GCKeyboard.h>
-#import <sys/sysctl.h>
+#import <stdlib.h>
+#import <string.h>
 #import <dlfcn.h>
 #import <objc/message.h>
 
@@ -57,25 +58,39 @@ static PFNSetSender    pSetSender;
 static PFNSBSPid       pSBSProcessID;
 static PFNSBSLaunch    pSBSLaunch;
 
+static void *gIOKit;
+static void *gSBS;
+
 static uint64_t gRealSenderID = 0;
 
+/* dlsym(RTLD_DEFAULT) so ve framework JA carregado. IOKit e SpringBoardServices
+   nao estao, entao o handle vem de dlopen. */
 static void ff_resolve(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        pCreate        = (PFNCreate)dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientCreateWithType");
-        pDispatch      = (PFNDispatch)dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientDispatchEvent");
-        pSchedule      = (PFNSchedule)dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientScheduleWithRunLoop");
-        pSetMatching   = (PFNSetMatching)dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientSetMatching");
-        pCopyServices  = (PFNCopyServices)dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientCopyServices");
-        pServiceProp   = (PFNServiceProp)dlsym(RTLD_DEFAULT, "IOHIDServiceClientCopyProperty");
-        pCollection    = (PFNCollection)dlsym(RTLD_DEFAULT, "IOHIDEventCreateDigitizerEvent");
-        pFinger        = (PFNFinger)dlsym(RTLD_DEFAULT, "IOHIDEventCreateDigitizerFingerEvent");
-        pAppend        = (PFNAppend)dlsym(RTLD_DEFAULT, "IOHIDEventAppendEvent");
-        pSetInt        = (PFNSetInt)dlsym(RTLD_DEFAULT, "IOHIDEventSetIntegerValue");
-        pSetFloat      = (PFNSetFloat)dlsym(RTLD_DEFAULT, "IOHIDEventSetFloatValue");
-        pSetSender     = (PFNSetSender)dlsym(RTLD_DEFAULT, "IOHIDEventSetSenderID");
-        pSBSProcessID  = (PFNSBSPid)dlsym(RTLD_DEFAULT, "SBSProcessIDForDisplayIdentifier");
-        pSBSLaunch     = (PFNSBSLaunch)dlsym(RTLD_DEFAULT, "SBSLaunchApplicationWithIdentifier");
+        gIOKit = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW);
+        gSBS = dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices", RTLD_NOW);
+
+        if (gIOKit) {
+            pCreate       = (PFNCreate)dlsym(gIOKit, "IOHIDEventSystemClientCreateWithType");
+            pDispatch     = (PFNDispatch)dlsym(gIOKit, "IOHIDEventSystemClientDispatchEvent");
+            pSchedule     = (PFNSchedule)dlsym(gIOKit, "IOHIDEventSystemClientScheduleWithRunLoop");
+            pSetMatching  = (PFNSetMatching)dlsym(gIOKit, "IOHIDEventSystemClientSetMatching");
+            pCopyServices = (PFNCopyServices)dlsym(gIOKit, "IOHIDEventSystemClientCopyServices");
+            pServiceProp  = (PFNServiceProp)dlsym(gIOKit, "IOHIDServiceClientCopyProperty");
+            pCollection   = (PFNCollection)dlsym(gIOKit, "IOHIDEventCreateDigitizerEvent");
+            pFinger       = (PFNFinger)dlsym(gIOKit, "IOHIDEventCreateDigitizerFingerEvent");
+            pAppend       = (PFNAppend)dlsym(gIOKit, "IOHIDEventAppendEvent");
+            pSetInt       = (PFNSetInt)dlsym(gIOKit, "IOHIDEventSetIntegerValue");
+            pSetFloat     = (PFNSetFloat)dlsym(gIOKit, "IOHIDEventSetFloatValue");
+            pSetSender    = (PFNSetSender)dlsym(gIOKit, "IOHIDEventSetSenderID");
+        }
+        if (gSBS) {
+            pSBSProcessID = (PFNSBSPid)dlsym(gSBS, "SBSProcessIDForDisplayIdentifier");
+            pSBSLaunch    = (PFNSBSLaunch)dlsym(gSBS, "SBSLaunchApplicationWithIdentifier");
+        }
+        FFLog(@"resolve iokit=%p sbs=%p create=%p finger=%p sbsPid=%p",
+              gIOKit, gSBS, pCreate, pFinger, pSBSProcessID);
     });
 }
 
@@ -385,7 +400,7 @@ static const NSInteger kProfileVersion = 2;
             if (_client && pSchedule)
                 pSchedule(_client, CFRunLoopGetMain(), kCFRunLoopDefaultMode);
         }
-        FFLog(@"injector client=%p sender=0x%llx", _client, gRealSenderID);
+        FFLog(@"injector client=%p sender=0x%llx ready=%d", _client, gRealSenderID, [self ready]);
     }
     return self;
 }
@@ -505,10 +520,10 @@ static const NSInteger kProfileVersion = 2;
         } @catch (NSException *e) {
             FFLog(@"EXC inputMonitor: %@", e.reason);
         }
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        dispatch_async(dispatch_get_main_queue(), ^{
             @try {
                 [GCController startWirelessControllerDiscoveryWithCompletionHandler:nil];
-            } @catch (NSException *e) {}
+            } @catch (NSException *e) { FFLog(@"EXC discovery: %@", e.reason); }
         });
     }
     return self;
@@ -596,6 +611,7 @@ static const NSInteger kProfileVersion = 2;
         m.onMouseMove = ^(CGFloat dx, CGFloat dy) { [w moved:dx :dy]; };
         m.onMouseButton = ^(NSInteger b, BOOL p) { [w button:b pressed:p]; };
         m.onKey = ^(NSInteger k, BOOL p) { [w key:k pressed:p]; };
+        FFLog(@"mappingEngine ok");
     }
     return self;
 }
@@ -1089,6 +1105,13 @@ static const NSInteger kProfileVersion = 2;
 
 @implementation FFSystemPointer
 + (void)hide:(BOOL)hidden {
+    static void *bs;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        bs = dlopen("/System/Library/PrivateFrameworks/BoardServices.framework/BoardServices", RTLD_NOW);
+        FFLog(@"boardServices=%p", bs);
+    });
+    (void)bs;
     Class cls = NSClassFromString(@"BKSMousePointerService");
     if (!cls) return;
     id svc = [cls performSelector:NSSelectorFromString(@"sharedInstance")];
@@ -1107,6 +1130,7 @@ static const NSInteger kProfileVersion = 2;
 
 @implementation FFLauncher
 
+/* SBS puro: sem varredura de sysctl, que era o ponto do crash. */
 + (BOOL)isRunning {
     static BOOL cached = NO;
     static CFTimeInterval stamp = 0;
@@ -1125,27 +1149,6 @@ static const NSInteger kProfileVersion = 2;
         }
     }
 
-    if (!found) {
-        int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0 };
-        size_t size = 0;
-        if (sysctl(mib, 4, NULL, &size, NULL, 0) == 0 && size > 0) {
-            struct kinfo_proc *procs = malloc(size);
-            if (procs) {
-                if (sysctl(mib, 4, procs, &size, NULL, 0) == 0) {
-                    size_t count = size / sizeof(struct kinfo_proc);
-                    for (size_t i = 0; i < count; i++) {
-                        const char *n = procs[i].kp_proc.p_comm;
-                        if (!n) continue;
-                        if (strcmp(n, "FreeFire") == 0 ||
-                            strcmp(n, "Free Fire") == 0 ||
-                            strcmp(n, "freefire") == 0) { found = YES; break; }
-                    }
-                }
-                free(procs);
-            }
-        }
-    }
-
     cached = found;
     stamp = now;
     return found;
@@ -1153,7 +1156,11 @@ static const NSInteger kProfileVersion = 2;
 
 + (void)launch {
     ff_resolve();
-    if (pSBSLaunch && pSBSLaunch(CFSTR("com.dts.freefireth"), false) == 0) return;
+    if (pSBSLaunch) {
+        @try {
+            if (pSBSLaunch(CFSTR("com.dts.freefireth"), false) == 0) return;
+        } @catch (NSException *e) { FFLog(@"EXC sbsLaunch: %@", e.reason); }
+    }
     @try {
         Class wsCls = NSClassFromString(@"LSApplicationWorkspace");
         if (wsCls) {
