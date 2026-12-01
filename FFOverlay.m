@@ -2,6 +2,7 @@
 #import "FFCore.h"
 #import "FFLog.h"
 #import <AVFoundation/AVFoundation.h>
+#import <CoreMedia/CoreMedia.h>
 #import <CoreText/CoreText.h>
 #import <QuartzCore/QuartzCore.h>
 
@@ -17,10 +18,13 @@ static const size_t kRW = 1280, kRH = 720;
     AVPictureInPictureController *_pip;
     CVPixelBufferPoolRef _pool;
     CMVideoFormatDescriptionRef _fmt;
+    CGColorSpaceRef _cs;
     CADisplayLink *_link;
     NSDateFormatter *_clock;
     __weak UIView *_host;
     BOOL _starting;
+    BOOL _dirty;
+    NSUInteger _tick;
     NSInteger _tries;
 }
 
@@ -39,6 +43,10 @@ static const size_t kRW = 1280, kRH = 720;
         _clock = [NSDateFormatter new];
         _clock.dateFormat = @"HH:mm:ss";
 
+        /* Um colorspace por vida do overlay, nao um por frame. */
+        _cs = CGColorSpaceCreateDeviceRGB();
+        if (!_cs) FFLog(@"overlay: colorspace nulo");
+
         NSDictionary *attrs = @{
             (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
             (id)kCVPixelBufferWidthKey: @(kRW),
@@ -54,6 +62,12 @@ static const size_t kRW = 1280, kRH = 720;
     return self;
 }
 
+- (void)dealloc {
+    if (_cs) CGColorSpaceRelease(_cs);
+    if (_pool) CVPixelBufferPoolRelease(_pool);
+    if (_fmt) CFRelease(_fmt);
+}
+
 - (BOOL)active { return _pip.isPictureInPictureActive; }
 - (BOOL)starting { return _starting; }
 - (BOOL)possible { return _pip.isPictureInPicturePossible; }
@@ -63,6 +77,8 @@ static const size_t kRW = 1280, kRH = 720;
 - (BOOL)layerReady {
     return _layer.status == AVQueuedSampleBufferRenderingStatusRendering;
 }
+
+- (void)setNeedsFrame { _dirty = YES; }
 
 - (CMVideoFormatDescriptionRef)format {
     if (_fmt) return _fmt;
@@ -79,6 +95,7 @@ static const size_t kRW = 1280, kRH = 720;
 
 - (void)prepareInView:(UIView *)host {
     _host = host;
+    _dirty = YES;
     @try {
         if (!_layer.superlayer && host) {
             _layer.frame = host.bounds;
@@ -120,6 +137,7 @@ static const size_t kRW = 1280, kRH = 720;
 
     _starting = YES;
     _tries = 0;
+    _dirty = YES;
     [FFProfile shared].panelOpen = NO;
     [[FFProfile shared] save];
 
@@ -181,10 +199,19 @@ static const size_t kRW = 1280, kRH = 720;
                    dispatch_get_main_queue(), ^{ [w attemptStart]; });
 }
 
-- (void)failStart:(NSString *)why {
-    _starting = NO;
+/* Para o loop e deixa a layer limpa: sem buffers presos e sem timebase,
+   a proxima tentativa nao herda um render travado. */
+- (void)teardownLayer {
     [_link invalidate];
     _link = nil;
+    @try { _layer.timebase = nil; } @catch (NSException *e) {}
+    @try { [_layer flush]; } @catch (NSException *e) {}
+    _dirty = YES;
+}
+
+- (void)failStart:(NSString *)why {
+    _starting = NO;
+    [self teardownLayer];
     [FFProfile shared].panelOpen = NO;
     FFLog(@"start falhou: %@", why);
     if (self.onStop) self.onStop();
@@ -194,11 +221,22 @@ static const size_t kRW = 1280, kRH = 720;
     _starting = NO;
     @try { [_pip stopPictureInPicture]; }
     @catch (NSException *e) { FFLog(@"EXC stop: %@", e.reason); }
+    [self teardownLayer];
 }
 
 - (void)pump {
     if (_host) _layer.frame = _host.bounds;
     if (_layer.status == AVQueuedSampleBufferRenderingStatusFailed) [_layer flush];
+
+    _tick++;
+
+    /* Durante o start a layer precisa de frames cheios. Depois disso:
+       redesenha na hora se o estado mudou (dirty), senao so num slot
+       de ~10 fps, que basta para o relogio. */
+    BOOL force = _starting || _dirty;
+    if (!force && (_tick % 6) != 0) return;
+    if (!_starting) _dirty = NO;
+
     CMSampleBufferRef sb = [self render];
     if (sb) { [_layer enqueueSampleBuffer:sb]; CFRelease(sb); }
 }
@@ -442,7 +480,7 @@ static const size_t kRW = 1280, kRH = 720;
             (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
             (id)kCVPixelBufferWidthKey: @(kRW),
             (id)kCVPixelBufferHeightKey: @(kRH),
-            (id)kCVPixelBufferIOSurfacePropertiesKey: @@{}
+            (id)kCVPixelBufferIOSurfacePropertiesKey: @{}
         };
         CVPixelBufferPoolCreate(NULL, NULL, (__bridge CFDictionaryRef)attrs, &_pool);
     }
@@ -457,9 +495,13 @@ static const size_t kRW = 1280, kRH = 720;
 
     CVPixelBufferLockBaseAddress(pb, 0);
     void *base = CVPixelBufferGetBaseAddress(pb);
+
+    /* Colorspace reaproveitado; so cria/libera um local se o fixo nao existir. */
+    CGColorSpaceRef cs = _cs ? _cs : CGColorSpaceCreateDeviceRGB();
     CGContextRef ctx = CGBitmapContextCreate(base, kRW, kRH, 8,
-        CVPixelBufferGetBytesPerRow(pb), CGColorSpaceCreateDeviceRGB(),
+        CVPixelBufferGetBytesPerRow(pb), cs,
         kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+    if (!_cs && cs) CGColorSpaceRelease(cs);
     if (!ctx) {
         CVPixelBufferUnlockBaseAddress(pb, 0);
         CVPixelBufferRelease(pb);
@@ -532,6 +574,12 @@ static const size_t kRW = 1280, kRH = 720;
     OSStatus st = CMSampleBufferCreateReadyWithImageBuffer(NULL, pb, fmt, &t, &sb);
     CVPixelBufferRelease(pb);
     if (st != noErr) return NULL;
+
+    /* Sem isto o primeiro frame pode ficar preso e o status nunca vira Rendering. */
+    CFDictionaryRef att = (__bridge CFDictionaryRef)@{
+        (id)kCMSampleAttachmentKey_DisplayImmediately: @YES
+    };
+    CMSampleBufferSetAttachments(sb, att, kCMSampleBufferAttachmentModeShouldPropagateAttachments);
     return sb;
 }
 
@@ -539,14 +587,14 @@ static const size_t kRW = 1280, kRH = 720;
 
 - (void)pictureInPictureControllerDidStartPictureInPicture:(AVPictureInPictureController *)c {
     _starting = NO;
+    _dirty = YES;
     FFLog(@"PiP ativo");
     if (self.onStart) self.onStart();
 }
 
 - (void)pictureInPictureControllerDidStopPictureInPicture:(AVPictureInPictureController *)c {
     _starting = NO;
-    [_link invalidate];
-    _link = nil;
+    [self teardownLayer];
     [FFProfile shared].panelOpen = NO;
     [[FFProfile shared] save];
     FFLog(@"PiP parado");
