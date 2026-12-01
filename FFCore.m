@@ -4,6 +4,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <GameController/GCMouse.h>
 #import <GameController/GCKeyboard.h>
+#import <libproc.h>
 #import <stdlib.h>
 #import <string.h>
 #import <dlfcn.h>
@@ -1130,25 +1131,43 @@ static const NSInteger kProfileVersion = 2;
 
 @implementation FFLauncher
 
-/* SBS puro: sem varredura de sysctl, que era o ponto do crash. */
+/* Deteccao por libproc: sem SBS, sem sysctl bruto, sem malloc de tamanho
+   vindo do kernel. Cada etapa tem log para isolar queda. */
 + (BOOL)isRunning {
     static BOOL cached = NO;
     static CFTimeInterval stamp = 0;
 
     CFTimeInterval now = CACurrentMediaTime();
-    if (stamp > 0 && now - stamp < 1.0) return cached;
+    if (stamp > 0 && now - stamp < 1.5) return cached;
 
     BOOL found = NO;
-    ff_resolve();
-
-    if (pSBSProcessID) {
-        @try {
-            found = pSBSProcessID(CFSTR("com.dts.freefireth")) > 0;
-        } @catch (NSException *e) {
-            FFLog(@"EXC sbs: %@", e.reason);
+    @try {
+        int cap = proc_listpids(PROC_ALL_PIDS, 0, NULL, 0);
+        FFLog(@"launcher: cap=%d", cap);
+        if (cap > 0) {
+            pid_t *pids = malloc((size_t)cap);
+            FFLog(@"launcher: pids=%p", pids);
+            if (pids) {
+                int n = proc_listpids(PROC_ALL_PIDS, 0, pids, cap);
+                FFLog(@"launcher: n=%d", n);
+                if (n > 0) {
+                    int count = n / (int)sizeof(pid_t);
+                    char name[64];
+                    for (int i = 0; i < count && !found; i++) {
+                        if (pids[i] <= 0) continue;
+                        memset(name, 0, sizeof name);
+                        if (proc_name(pids[i], name, (uint32_t)sizeof name) <= 0) continue;
+                        if (strcmp(name, "FreeFire") == 0) found = YES;
+                    }
+                }
+                free(pids);
+            }
         }
+    } @catch (NSException *e) {
+        FFLog(@"EXC launcher: %@", e.reason);
     }
 
+    FFLog(@"launcher: found=%d", found);
     cached = found;
     stamp = now;
     return found;
