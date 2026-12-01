@@ -8,6 +8,8 @@
     UILabel *_stateLabel;
     UISwitch *_hudSwitch;
     NSTimer *_ticker;
+    BOOL _pending;
+    CFTimeInterval _pendingSince;
 }
 
 - (void)viewDidLoad {
@@ -22,6 +24,7 @@
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
+    FFLog(@"viewDidAppear");
     @try { [[FFOverlay shared] prepareInView:self.view]; }
     @catch (NSException *e) { FFLog(@"EXC overlay: %@", e.reason); }
 
@@ -32,14 +35,20 @@
         [w refresh];
     };
     [FFOverlay shared].onStart = ^{
+        FFLog(@"onStart");
+        [FFMappingEngine shared].panelOpen = NO;
+        [[FFProfile shared] setPanelOpen:NO];
         [[FFMappingEngine shared] start];
         [FFSystemPointer hide:YES];
         [FFLauncher launch];
+        w->_pending = NO;
         [w refresh];
     };
     [FFOverlay shared].onStop = ^{
+        FFLog(@"onStop");
         [[FFMappingEngine shared] stop];
         [FFSystemPointer hide:NO];
+        w->_pending = NO;
         [w refresh];
     };
     [self refresh];
@@ -126,10 +135,30 @@
 
 - (void)refresh {
     BOOL active = [FFOverlay shared].active;
-    if (!_hudSwitch.isTracking) [_hudSwitch setOn:active animated:YES];
-    _stateLabel.text = active ? @"● ONLINE" : @"● OFFLINE";
-    _stateLabel.textColor = active ? [UIColor colorWithRed:0 green:0.9 blue:0.63 alpha:1]
-                                   : [UIColor colorWithWhite:1 alpha:0.6];
+    BOOL starting = [FFOverlay shared].starting;
+    BOOL game = [FFLauncher isRunning];
+
+    if (active || starting) _pending = NO;
+    if (_pending && CACurrentMediaTime() - _pendingSince > 4.0) {
+        FFLog(@"pending expirou");
+        _pending = NO;
+    }
+
+    if (!_hudSwitch.isTracking && !_pending) [_hudSwitch setOn:active animated:YES];
+
+    if (active) {
+        _stateLabel.text = @"● ONLINE";
+        _stateLabel.textColor = [UIColor colorWithRed:0 green:0.9 blue:0.63 alpha:1];
+    } else if (starting) {
+        _stateLabel.text = @"● SUBINDO HUD";
+        _stateLabel.textColor = [UIColor systemYellowColor];
+    } else if (game) {
+        _stateLabel.text = @"● FREE FIRE ABERTO";
+        _stateLabel.textColor = UIColor.systemGreenColor;
+    } else {
+        _stateLabel.text = @"● OFFLINE";
+        _stateLabel.textColor = [UIColor colorWithWhite:1 alpha:0.6];
+    }
 }
 
 - (void)hudChanged {
@@ -152,20 +181,21 @@
     }
 
     if (on) {
-        if (![AVPictureInPictureController isPictureInPictureSupported]) {
-            FFLog(@"PiP nao suportado neste aparelho");
-        }
+        _pending = YES;
+        _pendingSince = CACurrentMediaTime();
+
         @try { [[FFOverlay shared] prepareInView:self.view]; }
         @catch (NSException *e) { FFLog(@"EXC prepare: %@", e.reason); }
 
         __weak typeof(self) w = self;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)),
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
             FFLog(@"chamando start do PiP");
             [[FFOverlay shared] start];
             [w refresh];
         });
     } else {
+        _pending = NO;
         [[FFOverlay shared] stop];
     }
     [self refresh];
