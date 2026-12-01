@@ -4,11 +4,17 @@
 #import <QuartzCore/QuartzCore.h>
 #import <GameController/GCMouse.h>
 #import <GameController/GCKeyboard.h>
-#import <libproc.h>
+#import <sys/types.h>
 #import <stdlib.h>
 #import <string.h>
 #import <dlfcn.h>
 #import <objc/message.h>
+
+/* libproc.h nao existe neste SDK. As duas funcoes vivem em libSystem,
+   que ja esta linkada: declaradas aqui em vez de importar o header. */
+#define FF_PROC_ALL_PIDS 1
+extern int proc_listpids(uint32_t type, uint32_t typeinfo, void *buffer, int buffersize);
+extern int proc_name(int pid, void *buffer, uint32_t buffersize);
 
 /// Fornecida normalmente pela compiler-rt; o LLD nao a resolve aqui.
 int __isPlatformVersionAtLeast(uint32_t major, uint32_t minor, uint32_t patch, uint32_t platform);
@@ -1142,13 +1148,13 @@ static const NSInteger kProfileVersion = 2;
 
     BOOL found = NO;
     @try {
-        int cap = proc_listpids(PROC_ALL_PIDS, 0, NULL, 0);
+        int cap = proc_listpids(FF_PROC_ALL_PIDS, 0, NULL, 0);
         FFLog(@"launcher: cap=%d", cap);
         if (cap > 0) {
             pid_t *pids = malloc((size_t)cap);
             FFLog(@"launcher: pids=%p", pids);
             if (pids) {
-                int n = proc_listpids(PROC_ALL_PIDS, 0, pids, cap);
+                int n = proc_listpids(FF_PROC_ALL_PIDS, 0, pids, cap);
                 FFLog(@"launcher: n=%d", n);
                 if (n > 0) {
                     int count = n / (int)sizeof(pid_t);
