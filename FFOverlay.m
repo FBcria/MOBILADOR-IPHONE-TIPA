@@ -18,6 +18,9 @@ static const size_t kRW = 1280, kRH = 720;
     CMVideoFormatDescriptionRef _fmt;
     CADisplayLink *_link;
     NSDateFormatter *_clock;
+    __weak UIView *_host;
+    BOOL _starting;
+    NSInteger _tries;
 }
 
 + (instancetype)shared {
@@ -31,6 +34,7 @@ static const size_t kRW = 1280, kRH = 720;
     if ((self = [super init])) {
         _layer = [AVSampleBufferDisplayLayer new];
         _layer.videoGravity = AVLayerVideoGravityResizeAspect;
+        _layer.frame = CGRectMake(0, 0, kRW, kRH);
         _clock = [NSDateFormatter new];
         _clock.dateFormat = @"HH:mm:ss";
 
@@ -38,26 +42,47 @@ static const size_t kRW = 1280, kRH = 720;
             (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
             (id)kCVPixelBufferWidthKey: @(kRW),
             (id)kCVPixelBufferHeightKey: @(kRH),
+            (id)kCVPixelBufferCGImageCompatibilityKey: @YES,
+            (id)kCVPixelBufferCGBitmapContextCompatibilityKey: @YES,
             (id)kCVPixelBufferIOSurfacePropertiesKey: @{}
         };
-        CVPixelBufferPoolCreate(NULL, NULL, (__bridge CFDictionaryRef)attrs, &_pool);
-        CVPixelBufferRef pb = NULL;
-        CVPixelBufferPoolCreatePixelBuffer(NULL, _pool, &pb);
-        if (pb) {
-            CMVideoFormatDescriptionCreateForImageBuffer(NULL, pb, &_fmt);
-            CVPixelBufferRelease(pb);
-        }
+        CVReturn r = CVPixelBufferPoolCreate(NULL, NULL, (__bridge CFDictionaryRef)attrs, &_pool);
+        FFLog(@"overlay init pool=%p ret=%d", _pool, (int)r);
+        [self format];
     }
     return self;
 }
 
 - (BOOL)active { return _pip.isPictureInPictureActive; }
+- (BOOL)starting { return _starting; }
+- (BOOL)possible { return _pip.isPictureInPicturePossible; }
+
+- (CMVideoFormatDescriptionRef)format {
+    if (_fmt) return _fmt;
+    NSDictionary *ext = @{
+        (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
+        (id)kCVPixelBufferWidthKey: @(kRW),
+        (id)kCVPixelBufferHeightKey: @(kRH)
+    };
+    OSStatus st = CMVideoFormatDescriptionCreate(NULL, kCVPixelFormatType_32BGRA,
+        (int32_t)kRW, (int32_t)kRH, (__bridge CFDictionaryRef)ext, &_fmt);
+    FFLog(@"overlay format=%p status=%d", _fmt, (int)st);
+    return _fmt;
+}
 
 - (void)prepareInView:(UIView *)host {
-    if (_pip) return;
+    _host = host;
     @try {
-        _layer.frame = host.bounds;
-        [host.layer addSublayer:_layer];
+        if (!_layer.superlayer && host) {
+            _layer.frame = host.bounds;
+            [host.layer addSublayer:_layer];
+            FFLog(@"layer anexada");
+        }
+        if (_pip) return;
+        if (![AVPictureInPictureController isPictureInPictureSupported]) {
+            FFLog(@"PiP nao suportado");
+            return;
+        }
 
         AVPictureInPictureControllerContentSource *src =
             [[AVPictureInPictureControllerContentSource alloc]
@@ -65,34 +90,107 @@ static const size_t kRW = 1280, kRH = 720;
         _pip = [[AVPictureInPictureController alloc] initWithContentSource:src];
         _pip.delegate = self;
         _pip.requiresLinearPlayback = YES;
-        _pip.canStartPictureInPictureAutomaticallyFromInline = YES;
-
-        AVAudioSession *s = [AVAudioSession sharedInstance];
-        [s setCategory:AVAudioSessionCategoryPlayback
-                  mode:AVAudioSessionModeMoviePlayback
-               options:AVAudioSessionCategoryOptionMixWithOthers
-                 error:nil];
-        [s setActive:YES error:nil];
+        _pip.canStartPictureInPictureAutomaticallyFromInline = NO;
+        FFLog(@"pip criado = %p", _pip);
     } @catch (NSException *e) {
-        FFLog(@"EXC prepareInView: %@", e.reason);
+        FFLog(@"EXC prepareInView: %@ | %@", e.name, e.reason);
         _pip = nil;
     }
 }
 
 - (void)start {
-    if (!_pip || _pip.isPictureInPictureActive) return;
+    if (_starting) return;
+    if (_pip.isPictureInPictureActive) return;
+
+    if (!_pip) {
+        [self prepareInView:_host];
+        if (!_pip) {
+            FFLog(@"start abortado: pip nulo");
+            [self failStart:@"pip nulo"];
+            return;
+        }
+    }
+
+    _starting = YES;
+    _tries = 0;
+    [FFProfile shared].panelOpen = NO;
+    [[FFProfile shared] save];
+
+    AVAudioSession *s = [AVAudioSession sharedInstance];
+    [s setCategory:AVAudioSessionCategoryPlayback
+              mode:AVAudioSessionModeMoviePlayback
+           options:AVAudioSessionCategoryOptionMixWithOthers
+             error:nil];
+    [s setActive:YES error:nil];
+
     [_link invalidate];
     _link = nil;
     _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(pump)];
     [_link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
-    FFLog(@"PiP start pedido");
-    [_pip startPictureInPicture];
+
+    /* Aquece a layer: sem frame renderizado o PiP nunca fica possivel. */
+    [self pump];
+    [self pump];
+    [self pump];
+
+    FFLog(@"start: aquecendo (ready=%d)", (int)_layer.isReadyForDisplay);
+    [self attemptStart];
+
+    __weak typeof(self) w = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (w.starting && !w.active) {
+            FFLog(@"start: watchdog estourou");
+            [w failStart:@"watchdog"];
+        }
+    });
 }
 
-- (void)stop { [_pip stopPictureInPicture]; }
+- (void)attemptStart {
+    if (!_starting) return;
+    if (!_pip) { [self failStart:@"pip sumiu"]; return; }
+    if (_pip.isPictureInPictureActive) { _starting = NO; return; }
+
+    if (_pip.isPictureInPicturePossible && _layer.isReadyForDisplay) {
+        FFLog(@"start: possivel na tentativa %ld, chamando startPictureInPicture", (long)_tries);
+        @try {
+            [_pip startPictureInPicture];
+        } @catch (NSException *e) {
+            FFLog(@"EXC startPictureInPicture: %@ | %@", e.name, e.reason);
+            [self failStart:@"excecao"];
+        }
+        return;
+    }
+
+    if (_tries >= 16) {
+        FFLog(@"start: nunca ficou possivel (possible=%d ready=%d)",
+              (int)_pip.isPictureInPicturePossible, (int)_layer.isReadyForDisplay);
+        [self failStart:@"nao possivel"];
+        return;
+    }
+    _tries++;
+    __weak typeof(self) w = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{ [w attemptStart]; });
+}
+
+- (void)failStart:(NSString *)why {
+    _starting = NO;
+    [_link invalidate];
+    _link = nil;
+    [FFProfile shared].panelOpen = NO;
+    FFLog(@"start falhou: %@", why);
+    if (self.onStop) self.onStop();
+}
+
+- (void)stop {
+    _starting = NO;
+    @try { [_pip stopPictureInPicture]; }
+    @catch (NSException *e) { FFLog(@"EXC stop: %@", e.reason); }
+}
 
 - (void)pump {
-    if (_layer.superlayer) _layer.frame = _layer.superlayer.bounds;
+    if (_host) _layer.frame = _host.bounds;
     if (_layer.status == AVQueuedSampleBufferRenderingStatusFailed) [_layer flush];
     CMSampleBufferRef sb = [self render];
     if (sb) { [_layer enqueueSampleBuffer:sb]; CFRelease(sb); }
@@ -332,9 +430,23 @@ static const size_t kRW = 1280, kRH = 720;
 #pragma mark - Render
 
 - (CMSampleBufferRef)render {
+    if (!_pool) {
+        NSDictionary *attrs = @{
+            (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
+            (id)kCVPixelBufferWidthKey: @(kRW),
+            (id)kCVPixelBufferHeightKey: @(kRH),
+            (id)kCVPixelBufferIOSurfacePropertiesKey: @{}
+        };
+        CVPixelBufferPoolCreate(NULL, NULL, (__bridge CFDictionaryRef)attrs, &_pool);
+    }
+    if (!_pool) return NULL;
+
     CVPixelBufferRef pb = NULL;
     CVPixelBufferPoolCreatePixelBuffer(NULL, _pool, &pb);
     if (!pb) return NULL;
+
+    CMVideoFormatDescriptionRef fmt = [self format];
+    if (!fmt) { CVPixelBufferRelease(pb); return NULL; }
 
     CVPixelBufferLockBaseAddress(pb, 0);
     void *base = CVPixelBufferGetBaseAddress(pb);
@@ -410,19 +522,22 @@ static const size_t kRW = 1280, kRH = 720;
     CMSampleTimingInfo t = { CMTimeMake(1, 60),
                              CMClockGetTime(CMClockGetHostTimeClock()),
                              kCMTimeInvalid };
-    CMSampleBufferCreateReadyWithImageBuffer(NULL, pb, _fmt, &t, &sb);
+    OSStatus st = CMSampleBufferCreateReadyWithImageBuffer(NULL, pb, fmt, &t, &sb);
     CVPixelBufferRelease(pb);
+    if (st != noErr) return NULL;
     return sb;
 }
 
 #pragma mark - Delegates
 
 - (void)pictureInPictureControllerDidStartPictureInPicture:(AVPictureInPictureController *)c {
+    _starting = NO;
     FFLog(@"PiP ativo");
     if (self.onStart) self.onStart();
 }
 
 - (void)pictureInPictureControllerDidStopPictureInPicture:(AVPictureInPictureController *)c {
+    _starting = NO;
     [_link invalidate];
     _link = nil;
     [FFProfile shared].panelOpen = NO;
@@ -434,10 +549,7 @@ static const size_t kRW = 1280, kRH = 720;
 - (void)pictureInPictureController:(AVPictureInPictureController *)c
     failedToStartPictureInPictureWithError:(NSError *)e {
     FFLog(@"PiP falhou: %@", e);
-    [_link invalidate];
-    _link = nil;
-    [FFProfile shared].panelOpen = NO;
-    if (self.onStop) self.onStop();
+    [self failStart:@"delegate"];
 }
 
 - (CMTimeRange)pictureInPictureControllerTimeRangeForPlayback:(AVPictureInPictureController *)c {
