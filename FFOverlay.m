@@ -12,14 +12,17 @@ static const size_t kRW = 1280, kRH = 720;
 /* Intervalo minimo, em vsyncs, entre dois redesenhos disparados por input. */
 static const NSInteger kInputFrameGap = 2;
 
-/* CMSampleBufferSetAttachments nao resolve no stub do SDK: resolvido em runtime. */
+/* CoreMedia nao esta carregada no init: dlsym(RTLD_DEFAULT) da NULL.
+   Handle vem de dlopen. */
 typedef OSStatus (*PFNSetAttachments)(CMSampleBufferRef, CFDictionaryRef, uint32_t);
 static PFNSetAttachments pSetAttachments;
 
 static void ff_resolve_coremedia(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        pSetAttachments = (PFNSetAttachments)dlsym(RTLD_DEFAULT, "CMSampleBufferSetAttachments");
+        void *h = dlopen("/System/Library/Frameworks/CoreMedia.framework/CoreMedia", RTLD_NOW);
+        if (h) pSetAttachments = (PFNSetAttachments)dlsym(h, "CMSampleBufferSetAttachments");
+        FFLog(@"coremedia=%p setAtt=%p", h, pSetAttachments);
     });
 }
 
@@ -79,7 +82,7 @@ static void ff_resolve_coremedia(void) {
             (id)kCVPixelBufferIOSurfacePropertiesKey: @{}
         };
         CVReturn r = CVPixelBufferPoolCreate(NULL, NULL, (__bridge CFDictionaryRef)attrs, &_pool);
-        FFLog(@"overlay init pool=%p ret=%d setAtt=%p", _pool, (int)r, pSetAttachments);
+        FFLog(@"overlay init pool=%p ret=%d", _pool, (int)r);
         [self format];
     }
     return self;
@@ -152,6 +155,12 @@ static void ff_resolve_coremedia(void) {
     } @catch (NSException *e) {
         FFLog(@"EXC prepareInView: %@ | %@", e.name, e.reason);
         _pip = nil;
+    }
+
+    /* Layer vazia com PiP inline criado e instavel: enche a fila ja aqui. */
+    if (_layer.superlayer) {
+        for (int i = 0; i < 2; i++) { _dirty = YES; [self pump]; }
+        FFLog(@"warmup ready=%d", (int)[self layerReady]);
     }
 }
 
