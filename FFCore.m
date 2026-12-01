@@ -132,6 +132,46 @@ CGRect FFCloseRect(void) {
     return CGRectMake(CGRectGetMaxX(p) - 44, CGRectGetMinY(p) + 6, 36, 36);
 }
 
+CGRect FFKeyMarkerRect(CGPoint c) {
+    return CGRectMake(c.x - 19, c.y - 19, 38, 38);
+}
+
+CGRect FFDeleteBadge(CGPoint c) {
+    return CGRectMake(c.x + 8, c.y - 27, 18, 18);
+}
+
+CGPoint FFJoySlot(CGPoint c, NSUInteger i) {
+    CGFloat d = 40;
+    switch (i) {
+        case 0: return CGPointMake(c.x, c.y - d);
+        case 1: return CGPointMake(c.x, c.y + d);
+        case 2: return CGPointMake(c.x - d, c.y);
+        default: return CGPointMake(c.x + d, c.y);
+    }
+}
+
+CGRect FFJoySlotRect(CGPoint c, NSUInteger i) {
+    CGPoint p = FFJoySlot(c, i);
+    return CGRectMake(p.x - 17, p.y - 17, 34, 34);
+}
+
+CGRect FFPaletteRect(void) {
+    CGSize s = [FFDevice size];
+    return CGRectMake(8, s.height - 106, s.width - 16, 98);
+}
+
+CGRect FFPaletteItemRect(NSUInteger i) {
+    CGRect p = FFPaletteRect();
+    CGFloat w = (p.size.width - 40) / 4.0;
+    return CGRectMake(p.origin.x + 8 + i * (w + 8), p.origin.y + 8, w, p.size.height - 16);
+}
+
+CGRect FFMapChipRect(NSUInteger i) {
+    CGSize s = [FFDevice size];
+    CGFloat w = 84;
+    return CGRectMake(s.width - 8 - (4 - i) * (w + 6) + 6, 6, w, 26);
+}
+
 #pragma mark - Orientacao
 
 static BOOL gLandscape = NO;
@@ -152,7 +192,7 @@ static BOOL gLandscape = NO;
     if ((self = [super init])) {
         _uid = [NSUUID UUID].UUIDString;
         _radius = 0.055;
-        _slots = @[@0x16, @0x14, @0x1A, @0x07];
+        _slots = @[@0x1A, @0x16, @0x04, @0x07];
     }
     return self;
 }
@@ -181,16 +221,18 @@ static BOOL gLandscape = NO;
 }
 + (NSString *)titleForType:(FFMarkerType)t {
     switch (t) {
-        case FFMarkerTypeTap: return @"TOQUE";
-        case FFMarkerTypeHold: return @"SEGURAR";
-        case FFMarkerTypeStick4: return @"ANALÓGICO";
-        case FFMarkerTypeAim: return @"MIRAR";
+        case FFMarkerTypeKey: return @"TECLA";
+        case FFMarkerTypeJoystick: return @"ANALÓGICO";
+        case FFMarkerTypeFire: return @"TIRO";
+        case FFMarkerTypeSight: return @"MIRA";
         default: return @"FPS";
     }
 }
 @end
 
 #pragma mark - Profile
+
+static const NSInteger kProfileVersion = 2;
 
 @implementation FFProfile
 
@@ -204,6 +246,13 @@ static BOOL gLandscape = NO;
     if (!d) return nil;
     NSDictionary *j = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
     if (!j) return nil;
+
+    /* Perfil gravado antes da troca de enum fica com os tipos trocados. */
+    if ([j[@"v"] integerValue] != kProfileVersion) {
+        FFLog(@"perfil antigo (v%@), resetando", j[@"v"]);
+        return nil;
+    }
+
     FFProfile *p = [FFProfile new];
     p.markers = [NSMutableArray array];
     for (NSDictionary *md in j[@"markers"]) [p.markers addObject:[FFMarker fromDict:md]];
@@ -235,17 +284,26 @@ static BOOL gLandscape = NO;
     p.ballY = 0.82;
 
     FFMarker *stick = [FFMarker new];
-    stick.type = FFMarkerTypeStick4;
+    stick.type = FFMarkerTypeJoystick;
     stick.label = @"ANALÓGICO";
+    stick.slots = @[@0x1A, @0x16, @0x04, @0x07];
     stick.x = 0.106; stick.y = 0.797; stick.radius = 0.115;
     [p.markers addObject:stick];
 
+    FFMarker *fire = [FFMarker new];
+    fire.type = FFMarkerTypeFire;
+    fire.label = @"TIRO";
+    fire.key = -1;
+    fire.locked = YES;
+    fire.x = 0.880; fire.y = 0.780; fire.radius = 0.055;
+    [p.markers addObject:fire];
+
     FFMarker *aim = [FFMarker new];
-    aim.type = FFMarkerTypeAim;
-    aim.label = @"MIRAR";
+    aim.type = FFMarkerTypeSight;
+    aim.label = @"MIRA";
     aim.key = -2;
     aim.locked = YES;
-    aim.x = 0.812; aim.y = 0.800; aim.radius = 0.055;
+    aim.x = 0.760; aim.y = 0.840; aim.radius = 0.050;
     [p.markers addObject:aim];
 
     FFMarker *fps = [FFMarker new];
@@ -257,13 +315,13 @@ static BOOL gLandscape = NO;
     void (^add)(NSInteger, NSString *, CGFloat, CGFloat, CGFloat) =
     ^(NSInteger k, NSString *l, CGFloat x, CGFloat y, CGFloat r) {
         FFMarker *m = [FFMarker new];
-        m.type = FFMarkerTypeTap;
+        m.type = FFMarkerTypeKey;
         m.key = k; m.label = l; m.x = x; m.y = y; m.radius = r;
         [p.markers addObject:m];
     };
     add(0x2C, @"PULO",       0.945, 0.640, 0.050);
     add(0x1B, @"AGACHAR",    0.945, 0.760, 0.050);
-    add(0x0D, @"RECARREGAR", 0.760, 0.660, 0.050);
+    add(0x0D, @"RECARREGAR", 0.700, 0.640, 0.050);
     add(0x08, @"MAPA",       0.900, 0.130, 0.040);
     return p;
 }
@@ -271,7 +329,8 @@ static BOOL gLandscape = NO;
 - (void)save {
     NSMutableArray *arr = [NSMutableArray array];
     for (FFMarker *m in self.markers) [arr addObject:[m dict]];
-    NSDictionary *j = @{ @"markers": arr, @"sensitivity": @(self.sensitivity),
+    NSDictionary *j = @{ @"v": @(kProfileVersion), @"markers": arr,
+                         @"sensitivity": @(self.sensitivity),
                          @"fpsKey": @(self.fpsKey), @"ballX": @(self.ballX),
                          @"ballY": @(self.ballY), @"invertX": @(self.invertX),
                          @"invertY": @(self.invertY) };
@@ -510,6 +569,11 @@ static BOOL gLandscape = NO;
     FFMarkerType _captureType;
     NSInteger _captureStep;
     BOOL _dragBall;
+    BOOL _mapping;
+    BOOL _palette;
+    FFMarkerType _newType;
+    NSString *_dragUID;
+    CGPoint _dragOffset;
 }
 
 + (instancetype)shared {
@@ -524,6 +588,7 @@ static BOOL gLandscape = NO;
         _keys = [NSMutableSet set];
         _buttons = [NSMutableSet set];
         _lock = [NSLock new];
+        _newType = FFMarkerTypeKey;
         _cursor = CGPointMake([FFDevice size].width / 2, [FFDevice size].height / 2);
         FFInputMonitor *m = [FFInputMonitor shared];
         __weak typeof(self) w = self;
@@ -540,6 +605,9 @@ static BOOL gLandscape = NO;
 - (BOOL)capturing { return _capturing; }
 - (FFMarkerType)capturingType { return _captureType; }
 - (NSInteger)capturingStep { return _captureStep; }
+- (BOOL)mapping { return _mapping; }
+- (BOOL)paletteOpen { return _palette; }
+- (FFMarkerType)newType { return _newType; }
 
 - (void)resetCursor {
     [_lock lock];
@@ -550,18 +618,33 @@ static BOOL gLandscape = NO;
 - (void)start {
     if (_running) return;
     _running = YES;
+    _capturing = NO;
+    _mapping = NO;
+    _palette = NO;
+    _dragUID = nil;
+    _fps = NO;
     [self resetCursor];
+
+    /* Abre o painel direto: antes ele so aparecia depois de arrastar a bolinha. */
+    [FFProfile shared].panelOpen = YES;
+    [[FFProfile shared] save];
+
     _timer = [NSTimer timerWithTimeInterval:1.0 / 60.0 repeats:YES block:^(NSTimer *t) { [self tick]; }];
     [[NSRunLoop mainRunLoop] addTimer:_timer forMode:NSRunLoopCommonModes];
+    FFLog(@"engine start");
 }
 
 - (void)stop {
     _running = NO;
     _capturing = NO;
     _dragBall = NO;
+    _mapping = NO;
+    _palette = NO;
+    _dragUID = nil;
     [_timer invalidate]; _timer = nil;
     [[FFTouchInjector shared] releaseAll];
     [_keys removeAllObjects]; [_buttons removeAllObjects]; _fps = NO;
+    FFLog(@"engine stop");
 }
 
 - (void)beginCaptureFor:(FFMarkerType)type {
@@ -578,6 +661,37 @@ static BOOL gLandscape = NO;
     [_lock unlock];
 }
 
+- (void)enterMapping {
+    [_lock lock];
+    _mapping = YES;
+    _palette = NO;
+    _fps = NO;
+    _dragUID = nil;
+    _dragBall = NO;
+    [_lock unlock];
+    [[FFProfile shared] setPanelOpen:NO];
+    [[FFProfile shared] save];
+    FFLog(@"mapping ON");
+}
+
+- (void)exitMapping {
+    [_lock lock];
+    _mapping = NO;
+    _palette = NO;
+    _dragUID = nil;
+    [_lock unlock];
+    [[FFProfile shared] save];
+    FFLog(@"mapping OFF");
+}
+
+- (void)resetProfile {
+    [_lock lock];
+    [FFProfile shared].markers = [[FFProfile makeDefault] markers];
+    [[FFProfile shared] save];
+    [_lock unlock];
+    FFLog(@"profile reset");
+}
+
 - (void)tick {
     if (!_running) return;
     [_lock lock];
@@ -589,6 +703,8 @@ static BOOL gLandscape = NO;
 
 - (NSDictionary<NSNumber *, NSValue *> *)desiredTouches {
     NSMutableDictionary *out = [NSMutableDictionary dictionary];
+    if (_mapping) return out;
+
     FFProfile *p = [FFProfile shared];
     CGSize s = [FFDevice size];
     NSInteger idx = 0;
@@ -596,7 +712,7 @@ static BOOL gLandscape = NO;
     for (FFMarker *m in p.markers) {
         idx++;
         switch (m.type) {
-            case FFMarkerTypeStick4: {
+            case FFMarkerTypeJoystick: {
                 CGFloat vx = 0, vy = 0;
                 NSArray *sl = m.slots;
                 if (sl.count == 4) {
@@ -614,16 +730,16 @@ static BOOL gLandscape = NO;
                 }
                 break;
             }
-            case FFMarkerTypeHold:
-                if ([_keys containsObject:@(m.key)] || [_buttons containsObject:@(m.key)])
+            case FFMarkerTypeKey:
+                if ([_keys containsObject:@(m.key)])
                     out[@(200 + idx)] = [NSValue valueWithCGPoint:[m center]];
                 break;
-            case FFMarkerTypeAim:
-                if ([_buttons containsObject:@(-2)])
+            case FFMarkerTypeFire:
+                if ([_buttons containsObject:@(-1)])
                     out[@(300 + idx)] = [NSValue valueWithCGPoint:[m center]];
                 break;
-            case FFMarkerTypeTap:
-                if ([_keys containsObject:@(m.key)])
+            case FFMarkerTypeSight:
+                if ([_buttons containsObject:@(-2)])
                     out[@(400 + idx)] = [NSValue valueWithCGPoint:[m center]];
                 break;
             case FFMarkerTypeFPS:
@@ -664,6 +780,101 @@ static BOOL gLandscape = NO;
     return UIInterfaceOrientationLandscapeRight;
 }
 
+- (FFMarker *)markerAt:(CGPoint)p badge:(BOOL *)badge {
+    for (FFMarker *m in [FFProfile shared].markers) {
+        CGPoint c = [m center];
+        if (CGRectContainsPoint(CGRectInset(FFDeleteBadge(c), -3, -3), p)) {
+            if (badge) *badge = YES;
+            return m;
+        }
+        if (m.type == FFMarkerTypeJoystick) {
+            if (hypot(p.x - c.x, p.y - c.y) <= 62) return m;
+            continue;
+        }
+        if (m.type == FFMarkerTypeFPS) {
+            if (hypot(p.x - c.x, p.y - c.y) <= m.radius * [FFDevice size].width) return m;
+            continue;
+        }
+        if (CGRectContainsPoint(CGRectInset(FFKeyMarkerRect(c), -6, -6), p)) return m;
+    }
+    return nil;
+}
+
+- (void)placeMarkerAt:(CGPoint)p {
+    FFMarker *m = [FFMarker new];
+    m.type = _newType;
+    m.locked = NO;
+    switch (_newType) {
+        case FFMarkerTypeJoystick:
+            m.label = @"ANALÓGICO"; m.radius = 0.115; break;
+        case FFMarkerTypeFire:
+            m.label = @"TIRO"; m.key = -1; m.radius = 0.055; m.locked = YES; break;
+        case FFMarkerTypeSight:
+            m.label = @"MIRA"; m.key = -2; m.radius = 0.050; m.locked = YES; break;
+        default:
+            m.label = @"TECLA"; m.radius = 0.050; break;
+    }
+    CGSize s = [FFDevice size];
+    m.x = MIN(MAX(p.x, 24), s.width - 24) / s.width;
+    m.y = MIN(MAX(p.y, 24), s.height - 24) / s.height;
+    [[FFProfile shared].markers addObject:m];
+    [[FFProfile shared] save];
+    FFLog(@"place %ld", (long)_newType);
+}
+
+- (void)mappingButton:(NSInteger)b pressed:(BOOL)pressed {
+    FFProfile *p = [FFProfile shared];
+    CGPoint c = _cursor;
+
+    if (!pressed) { _dragUID = nil; [p save]; return; }
+
+    if (b == -2) {
+        BOOL badge = NO;
+        FFMarker *m = [self markerAt:c badge:&badge];
+        if (m) {
+            [p.markers removeObject:m];
+            [p save];
+        }
+        return;
+    }
+    if (b != -1) return;
+
+    for (NSUInteger i = 0; i < 4; i++) {
+        if (!CGRectContainsPoint(FFMapChipRect(i), c)) continue;
+        if (i == 0) { _palette = !_palette; FFLog(@"palette %d", _palette); }
+        else if (i == 1) { [self resetProfile]; }
+        else if (i == 2) { [p.markers removeAllObjects]; [p save]; }
+        else { [self exitMapping]; }
+        return;
+    }
+
+    if (_palette) {
+        for (NSUInteger i = 0; i < 4; i++) {
+            if (!CGRectContainsPoint(FFPaletteItemRect(i), c)) continue;
+            _newType = (i == 0) ? FFMarkerTypeKey
+                      : (i == 1) ? FFMarkerTypeJoystick
+                      : (i == 2) ? FFMarkerTypeFire : FFMarkerTypeSight;
+            return;
+        }
+    }
+
+    BOOL badge = NO;
+    FFMarker *m = [self markerAt:c badge:&badge];
+    if (m) {
+        if (badge) {
+            [p.markers removeObject:m];
+            [p save];
+            return;
+        }
+        _dragUID = m.uid;
+        CGPoint mc = [m center];
+        _dragOffset = CGPointMake(mc.x - c.x, mc.y - c.y);
+        return;
+    }
+
+    if (_palette) [self placeMarkerAt:c];
+}
+
 - (void)moved:(CGFloat)dx :(CGFloat)dy {
     [_lock lock];
     FFProfile *p = [FFProfile shared];
@@ -683,6 +894,25 @@ static BOOL gLandscape = NO;
 
     CGFloat sens = p.sensitivity * 1.35;
     CGSize s = [FFDevice size];
+
+    if (_mapping) {
+        if (_dragUID) {
+            for (FFMarker *m in p.markers) {
+                if (![m.uid isEqualToString:_dragUID]) continue;
+                CGPoint np = CGPointMake(_cursor.x + rx + _dragOffset.x,
+                                         _cursor.y + ry + _dragOffset.y);
+                np.x = MIN(MAX(np.x, 20), s.width - 20);
+                np.y = MIN(MAX(np.y, 20), s.height - 20);
+                m.x = np.x / s.width;
+                m.y = np.y / s.height;
+                break;
+            }
+        }
+        _cursor.x = MIN(MAX(_cursor.x + rx * sens, 0), s.width);
+        _cursor.y = MIN(MAX(_cursor.y + ry * sens, 0), s.height);
+        [_lock unlock];
+        return;
+    }
 
     if (_dragBall) {
         CGPoint b = CGPointMake(p.ballX * s.width + rx, p.ballY * s.height + ry);
@@ -711,6 +941,12 @@ static BOOL gLandscape = NO;
 - (void)button:(NSInteger)b pressed:(BOOL)pressed {
     FFProfile *p = [FFProfile shared];
     [_lock lock];
+
+    if (_mapping) {
+        [_lock unlock];
+        [self mappingButton:b pressed:pressed];
+        return;
+    }
 
     if (b == -1 && !_fps && !_capturing) {
         if (pressed) {
@@ -754,12 +990,12 @@ static BOOL gLandscape = NO;
 - (void)bindKey:(NSInteger)k {
     FFProfile *p = [FFProfile shared];
 
-    if (_captureType == FFMarkerTypeStick4) {
+    if (_captureType == FFMarkerTypeJoystick) {
         FFMarker *target = nil;
-        for (FFMarker *m in p.markers) if (m.type == FFMarkerTypeStick4) { target = m; break; }
+        for (FFMarker *m in p.markers) if (m.type == FFMarkerTypeJoystick) { target = m; break; }
         if (!target) {
             target = [FFMarker new];
-            target.type = FFMarkerTypeStick4;
+            target.type = FFMarkerTypeJoystick;
             target.label = @"ANALÓGICO";
             target.x = 0.106; target.y = 0.797; target.radius = 0.115;
             [p.markers addObject:target];
@@ -788,11 +1024,13 @@ static BOOL gLandscape = NO;
         target.type = _captureType;
         target.label = [FFMarker titleForType:_captureType];
         target.x = 0.5; target.y = 0.5;
+        target.radius = (_captureType == FFMarkerTypeKey) ? 0.050 : 0.055;
         [p.markers addObject:target];
     }
     target.key = k;
     [p save];
     _capturing = NO;
+    FFLog(@"bind %ld -> %ld", (long)_captureType, (long)k);
 }
 
 - (void)key:(NSInteger)k pressed:(BOOL)pressed {
