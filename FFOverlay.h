@@ -11,4 +11,5 @@
 - (void)prepareInView:(UIView *)host;
 - (void)start;
 - (void)stop;
+- (void)setNeedsFrame;
 @end
